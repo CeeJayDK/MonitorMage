@@ -8,6 +8,8 @@ The beta download is ready to run. These steps are for building the source.
 - Visual Studio 2022 or newer, or its Build Tools, with Desktop development with C++
   and a Windows SDK installed.
 - CMake available on PATH.
+- A Windows 10 SDK (19041 or newer), including its C++/WinRT headers, for HDR
+  screenshots. The capture implementation uses C++20; the rest remains C++17.
 
 ## Build and test
 

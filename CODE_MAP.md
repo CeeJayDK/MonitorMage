@@ -5,6 +5,27 @@ some C++ but have never written a Windows program.
 
 Line numbers are left out on purpose because they go out of date. Search for the function name instead.
 
+## Screenshots
+
+- `app_screenshots.cpp` owns the screenshot options, global shortcut, settings
+  dialog and tray notifications. It snapshots the current look on the UI thread.
+- `screenshot_capture.cpp` reads one display frame with Desktop Duplication,
+  with an SDR GDI fallback. It handles display rotation and padded row strides.
+- `screenshot_wgc.cpp` captures HDR with Windows Graphics Capture in floating-point
+  scRGB, including drivers whose duplication API returns only an SDR frame.
+- `screenshot.cpp` compiles the existing output curves for a saved picture,
+  makes the SDR sharing copy and runs the temporary worker. Captured compositor
+  matrix effects are retained rather than multiplied into the image twice.
+- `screenshot_png.cpp` writes 16-bit BT.2020/PQ HDR PNGs with color metadata.
+  SDR PNGs use fpng. See `THIRD_PARTY_NOTICES.txt` for the vendored writers.
+- `tests/screenshot_tests.cpp` checks image transforms, PNG pixel round trips,
+  HDR metadata and CRCs. Its opt-in capture probe reads the actual screen;
+  ordinary CTest runs use synthetic pictures and never capture the desktop.
+
+Capture devices, frame pools and image buffers exist only during a screenshot.
+The screenshot option to include corrections covers HDR gamma and Night light;
+it does not embed a physical monitor's calibration or its own picture settings.
+
 ## What the program does
 
 Every monitor has a small table, called a gamma ramp, that Windows uses to change each color value just before it goes

@@ -808,7 +808,7 @@ static int RunTabUiTest()
 			result = 180;
 			break;
 		}
-		const auto first_input = settings_page                               ? font_choice
+		const auto first_input = settings_page                               ? screenshot_settings_button
 		                         : selected_effect == effect::ContrastCurves ? contrast_slider
 		                         : selected_effect == effect::HdrGamma ? (IsWindowEnabled(white_slider) ? white_slider
 		                                                                  : gamma_position == 0         ? gamma_choice

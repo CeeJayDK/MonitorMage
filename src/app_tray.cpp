@@ -89,6 +89,7 @@ bool InstallTray()
 std::vector<ui::MenuItem> TrayMenuItems()
 {
 	return { { ID_OPEN, L"Open editor", L"", false, false, true, ui::Glyph::Editor },
+		     { ID_SCREENSHOT, L"Take screenshot", ScreenshotShortcutName(), false, false, true, ui::Glyph::Camera },
 		     { ID_APPLICATION_PROFILES, ui::wording::LABEL_APPLICATION_PROFILES, L"",
 		       application_context_active && !foreground_program.IsManualOverride(), false, true, ui::Glyph::Diamond },
 		     { ID_TOGGLE_WINDOWS_HDR, L"Windows HDR", hdr_pending ? L"SWITCHING" : L"", hdr_state.on, false,
@@ -114,6 +115,8 @@ void ShowTrayMenu()
 	const UINT command = ui::ShowTrayPopup(main_window, IconForState(SM_CXSMICON), TrayMenuItems(), point);
 	if (command == ID_OPEN)
 		ShowEditor();
+	else if (command == ID_SCREENSHOT)
+		PostMessageW(main_window, WM_COMMAND, ID_SCREENSHOT, 0);
 	else if (command == ID_EXIT && ConfirmExit())
 		DestroyWindow(main_window);
 	else if (command == ID_APPLICATION_PROFILES)

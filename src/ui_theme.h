@@ -79,7 +79,8 @@ enum class Glyph
 	Close = 16,
 	Bypass = 17,
 	Restore = 18,
-	ColorFilter = 19
+	ColorFilter = 19,
+	Camera = 20
 };
 
 void PaintMenuGlyph(HWND, HDC, RECT, Glyph, bool on, bool enabled, COLORREF base = THEME_BACKGROUND);

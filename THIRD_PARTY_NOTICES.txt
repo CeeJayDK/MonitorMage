@@ -1,0 +1,25 @@
+MonitorMage screenshot components
+
+fpng 1.0.6, by Richard Geldreich Jr. and contributors
+Source: https://github.com/richgel999/fpng
+Revision: 925796543b9d26b8edfcdcecd94c1dac280f29fc (ReShade's pinned version)
+Files: third_party/fpng/fpng.cpp and fpng.h
+License: The Unlicense / public domain. Full notice is retained in fpng.cpp.
+
+stb_image_write, by Sean Barrett and contributors
+Source: https://github.com/nothings/stb
+Revision: 28d546d5eb77d4585506a20480f4de2e706dff4c (ReShade's pinned version)
+File: third_party/stb/stb_image_write.h
+License: MIT or public domain. MonitorMage uses the public-domain option.
+Both original license notices are retained in the source file.
+
+16-bit HDR PNG writer, from ReShade
+Source: https://github.com/crosire/reshade/blob/main/deps/stb_image/stb_image_write_hdr_png.h
+Retrieved: 2026-11-09
+File: third_party/stb/stb_image_write_hdr_png.h
+License: Public domain, as stated in the file.
+Includes an HDR ICC profile generated with libjxl, courtesy of ledoge.
+
+The public-domain components above are supplied without warranty. Their original
+notices remain in the vendored source. No ReShade runtime or game-hooking code is
+included in MonitorMage.

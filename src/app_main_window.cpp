@@ -290,6 +290,9 @@ void CreateEditorIfNeeded()
 		CreateChildControl(L"BUTTON", L"Start minimized", WS_TABSTOP | BS_AUTOCHECKBOX, ID_START_MINIMIZED);
 	diagnostics_control =
 		CreateChildControl(L"BUTTON", L"Save diagnostic logs", WS_TABSTOP | BS_AUTOCHECKBOX, ID_SAVE_DIAGNOSTICS);
+	screenshot_settings_button =
+		CreateChildControl(L"BUTTON", L"Screenshots...", WS_TABSTOP | BS_PUSHBUTTON, ID_SCREENSHOT_SETTINGS);
+	ui::SetHelpText(screenshot_settings_button, L"Screenshot settings");
 	saturation_report_button =
 		CreateChildControl(L"BUTTON", L"Color effect report...", WS_TABSTOP | BS_PUSHBUTTON, ID_SATURATION_REPORT);
 	ui::SetHelpText(saturation_report_button, L"Color effect report");
@@ -430,6 +433,7 @@ static void OnCreate(HWND hwnd)
 	RefreshSources();
 	if (!render_only)
 		LoadAndBindHotkey();
+	InitializeScreenshots();
 	if (!defer_editor)
 		CreateEditorIfNeeded();
 	if (!render_only && !InstallTray())
@@ -925,6 +929,12 @@ static void OnCommand(HWND hwnd, WPARAM w_param, LPARAM l_param)
 		case ID_SETTINGS_PAGE:
 			ToggleSettingsPage();
 			break;
+		case ID_SCREENSHOT_SETTINGS:
+			ShowScreenshotSettings();
+			break;
+		case ID_SCREENSHOT:
+			TakeScreenshot();
+			break;
 		case ID_COLOR_FILTER_CHOICE:
 			if (notification == CBN_SELCHANGE)
 				ChooseColorFilter();
@@ -1227,6 +1237,7 @@ static void OnDestroy(HWND hwnd)
 	KillTimer(hwnd, TIMER_IDLE);
 	KillTimer(hwnd, TIMER_PRESET);
 	live_session.Stop();
+	StopScreenshots();
 	if (hotkey_registered)
 	{
 		UnregisterHotKey(hwnd, active_hotkey_id);
@@ -1275,6 +1286,8 @@ LRESULT CALLBACK MainWindowProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM 
 		return reinterpret_cast<LRESULT>(SidebarBrush());
 	}
 	LRESULT theme_result = 0;
+	if (HandleScreenshotMessage(message, w_param))
+		return 0;
 	// Client geometry must already match the eventual custom title bar, even
 	// while its painting, fonts and interactive controls are deferred.
 	if ((editor_ready || message == WM_NCCALCSIZE) &&

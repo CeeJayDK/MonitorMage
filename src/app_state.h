@@ -83,6 +83,7 @@ constexpr int ID_WEBSITE_LINK = 153;
 constexpr int ID_START_WITH_WINDOWS = 134;
 constexpr int ID_START_MINIMIZED = 154;
 constexpr int ID_SAVE_DIAGNOSTICS = 155;
+constexpr int ID_SCREENSHOT = 156, ID_SCREENSHOT_SETTINGS = 157;
 constexpr int ID_CORRECTION_LAYERS = 135;
 constexpr int ID_ORDER_HINT = 136;
 constexpr int ID_SELECTED_EFFECT_TOGGLE = 137;
@@ -117,6 +118,7 @@ inline HWND settings_button, font_choice, font_label, curve_channel, import_butt
 inline HWND hdr_button, power_button, monitor_tips, info_button;
 inline HWND monitor_settings_button;
 inline HWND version_label, startup_control, start_minimized_control, diagnostics_control;
+inline HWND screenshot_settings_button;
 inline HWND filter_choice, filter_settings_button, correction_note;
 inline windows_controls::State filter_state;
 inline night::Settings night_config;
@@ -288,6 +290,13 @@ std::wstring HotkeyName(WORD shortcut);
 bool BindHotkey(WORD shortcut);
 void BindPreferredHotkey(WORD preferred);
 void LoadAndBindHotkey();
+void InitializeScreenshots();
+void ShowScreenshotSettings();
+HWND PreviewScreenshotSettings();
+void TakeScreenshot();
+bool HandleScreenshotMessage(UINT message, WPARAM w_param);
+void StopScreenshots();
+std::wstring ScreenshotShortcutName();
 
 // ---- app_corrections.cpp ----
 

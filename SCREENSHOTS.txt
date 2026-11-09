@@ -1,0 +1,27 @@
+MonitorMage - Screenshots
+
+Save a picture with your look included
+
+1. Open the editor and choose the display below the graph.
+2. Open Settings, then Screenshots.
+3. Choose where to save your pictures. You can also change the shortcut here.
+4. Return to your game or picture and press Ctrl+Alt+F10.
+   You can also right-click the tray icon and choose Take screenshot.
+5. Look in the screenshot folder. A notification tells you when saving finishes.
+
+By default, pictures include your creative look. HDR gamma and Night light are
+left out. Turn on Include HDR gamma and Night light if you want them included.
+Your monitor's own picture settings cannot be included in a screenshot.
+
+HDR displays produce a 16-bit HDR PNG. Also save an SDR copy of HDR screenshots
+is on by default; the extra file ends in -SDR.png. This copy is easier to share
+with people who do not have an HDR screen or image viewer. Its brightness is
+adapted for SDR, so it will not have the same brightness as the HDR original.
+
+Saving a screenshot does not change your screen settings. Windows may briefly
+outline the display while capturing it. Protected content and some fullscreen
+games may prevent capture. Try borderless or windowed mode if necessary.
+
+Screenshots are a new development feature. Please compare saved pictures with
+your game, especially when using Saturation, Channel mixer or Windows filters,
+and report any missing or doubled color changes.

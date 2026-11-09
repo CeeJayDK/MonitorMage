@@ -171,6 +171,7 @@ static std::optional<StartupOptions> ReadStartupOptions(int argument_count, LPWS
 	         std::wstring(arguments[1]) == L"--render-application" || std::wstring(arguments[1]) == L"--render-tray" ||
 	         std::wstring(arguments[1]) == L"--render-balance" || std::wstring(arguments[1]) == L"--render-curves" ||
 	         std::wstring(arguments[1]) == L"--render-settings" ||
+	         std::wstring(arguments[1]) == L"--render-screenshots" ||
 	         std::wstring(arguments[1]) == L"--render-color-filters" ||
 	         std::wstring(arguments[1]) == L"--render-night-light" ||
 	         std::wstring(arguments[1]) == L"--render-font-segoe" ||
@@ -619,6 +620,12 @@ static HWND PrepareRenderScene(const StartupOptions& options)
 	if (options.render_mode == L"--render-unsaved")
 	{
 		target = unsaved::PreviewDialog(main_window);
+		if (!target)
+			return nullptr;
+	}
+	if (options.render_mode == L"--render-screenshots")
+	{
+		target = PreviewScreenshotSettings();
 		if (!target)
 			return nullptr;
 	}

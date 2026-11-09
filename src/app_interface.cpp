@@ -12,8 +12,9 @@ std::vector<HWND> TabStopControls()
 		                      save_as_button,  export_button,       revert_preset_button };
 	if (settings_page)
 		order.insert(order.end(),
-		             { font_choice, shortcut_control, shortcut_button, startup_control, bypass_button,
-		               start_minimized_control, diagnostics_control, open_preset_button, saturation_report_button });
+		             { screenshot_settings_button, font_choice, shortcut_control, shortcut_button, startup_control,
+		               bypass_button, start_minimized_control, diagnostics_control, open_preset_button,
+		               saturation_report_button });
 	else
 	{
 		order.insert(order.end(), { selected_effect_toggle, reset_button });
@@ -357,6 +358,7 @@ static void RefreshAdjustmentHelp(const std::vector<Parameter>& controls)
 static void ShowControlsForCurrentPage()
 {
 	SetControlVisible(saturation_report_button, settings_page);
+	SetControlVisible(screenshot_settings_button, settings_page);
 	SetControlVisible(curve_channel, selected_effect == effect::CustomCurves && !settings_page);
 	SetControlVisible(import_button, selected_effect == effect::Imported1dLut && !settings_page);
 	SetControlVisible(export_1d_button, selected_effect == effect::Imported1dLut && !settings_page);
@@ -750,6 +752,7 @@ void LayoutEditorControls()
 	PlaceControl(open_preset_button, 198, 228, width(open_preset_button), 28);
 	PlaceControl(bypass_button, 456, 164, width(bypass_button, 100), 28);
 	PlaceControl(saturation_report_button, 456, 228, width(saturation_report_button), 28);
+	PlaceControl(screenshot_settings_button, 456, 64, width(screenshot_settings_button), 28);
 	PlaceControl(version_label, 198, 64, 220, 24);
 	PlaceControl(startup_control, 198, 164, 220, 26);
 	PlaceControl(start_minimized_control, 198, 196, 220, 26);
@@ -765,7 +768,7 @@ void LayoutEditorControls()
 	}
 	for (HWND control : { settings_button, font_choice, font_label, curve_channel, import_button, export_1d_button })
 		SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font), TRUE);
-	for (HWND control : { version_label, startup_control, start_minimized_control, diagnostics_control })
+	for (HWND control : { version_label, startup_control, start_minimized_control, diagnostics_control, screenshot_settings_button })
 		SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font), TRUE);
 	for (HWND control : { filter_choice, filter_settings_button, correction_note })
 		SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font), TRUE);

@@ -1,0 +1,159 @@
+#include "screenshot.h"
+#include "third_party/fpng/fpng.h"
+#include <wincodec.h>
+#include <wrl/client.h>
+#include <iostream>
+#include <cstring>
+
+namespace
+{
+void Check(bool condition, const char* text)
+{
+	if (!condition)
+		throw std::runtime_error(text);
+}
+
+void Near(double actual, double expected, double tolerance = 0.0001)
+{
+	Check(std::abs(actual - expected) <= tolerance, "Screenshot pixel differs from the expected value");
+}
+
+std::uint32_t Read32(const std::uint8_t* value)
+{
+	return (static_cast<std::uint32_t>(value[0]) << 24) | (static_cast<std::uint32_t>(value[1]) << 16) |
+	       (static_cast<std::uint32_t>(value[2]) << 8) | value[3];
+}
+
+void CheckPngChunks(const std::vector<std::uint8_t>& png)
+{
+	bool cicp = false, iccp = false, end = false;
+	for (size_t offset = 8; offset + 12 <= png.size();)
+	{
+		const size_t count = Read32(png.data() + offset);
+		Check(count <= png.size() - offset - 12, "Truncated PNG chunk");
+		const auto type = png.data() + offset + 4;
+		const auto data = type + 4;
+		const auto crc = fpng::fpng_crc32(type, count + 4);
+		Check(crc == Read32(data + count), "PNG CRC mismatch");
+		if (std::memcmp(type, "cICP", 4) == 0)
+			cicp = count == 4 && data[0] == 9 && data[1] == 16 && data[2] == 0 && data[3] == 1;
+		if (std::memcmp(type, "iCCP", 4) == 0)
+			iccp = count > 100;
+		if (std::memcmp(type, "IEND", 4) == 0)
+			end = true;
+		offset += count + 12;
+	}
+	Check(cicp && iccp && end, "HDR color metadata missing");
+	Check(png[24] == 16 && png[25] == 2, "HDR PNG is not 16-bit RGB");
+}
+
+std::vector<std::uint16_t> Decode16(const std::vector<std::uint8_t>& png, UINT width, UINT height)
+{
+	using Microsoft::WRL::ComPtr;
+	ComPtr<IWICImagingFactory> factory;
+	Check(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))), "WIC factory failed");
+	ComPtr<IWICStream> stream;
+	Check(SUCCEEDED(factory->CreateStream(&stream)), "WIC stream failed");
+	Check(SUCCEEDED(stream->InitializeFromMemory(const_cast<BYTE*>(png.data()), static_cast<DWORD>(png.size()))), "WIC memory stream failed");
+	ComPtr<IWICBitmapDecoder> decoder;
+	Check(SUCCEEDED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder)), "HDR PNG did not decode");
+	ComPtr<IWICBitmapFrameDecode> frame;
+	Check(SUCCEEDED(decoder->GetFrame(0, &frame)), "PNG frame missing");
+	std::vector<std::uint16_t> rgb(static_cast<size_t>(width) * height * 3);
+	ComPtr<IWICFormatConverter> converted;
+	Check(SUCCEEDED(factory->CreateFormatConverter(&converted)), "PNG conversion failed");
+	Check(SUCCEEDED(converted->Initialize(frame.Get(), GUID_WICPixelFormat48bppRGB, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom)), "48-bit PNG conversion failed");
+	Check(SUCCEEDED(converted->CopyPixels(nullptr, width * 6, static_cast<UINT>(rgb.size() * 2), reinterpret_cast<BYTE*>(rgb.data()))), "PNG pixels missing");
+	return rgb;
+}
+}
+
+int main(int argc, char** argv)
+{
+	try
+	{
+		if (argc > 1)
+		{
+			// Explicit opt-in read-only hardware probe; not part of CTest.
+			const auto outputs = live::ActiveOutputs();
+			Check(!outputs.empty(), "No display for capture probe");
+			const auto image = screenshot::Capture(outputs.front().name, outputs.front().hdr);
+			std::cout << image.width << 'x' << image.height << ", HDR=" << image.hdr << '\n';
+			if (argc > 2)
+			{
+				screenshot::Request request;
+				request.output = outputs.front();
+				request.settings.HdrFix = false;
+				request.settings.Contrast = .1;
+				request.folder = std::filesystem::absolute(std::filesystem::u8path(argv[2]));
+				const auto processed = screenshot::Process(image, request);
+				const auto saved = screenshot::Save(processed, request);
+				Check(saved.error.empty() && std::filesystem::file_size(saved.file) > 100, "Capture was not saved");
+				if (image.hdr)
+					Check(!saved.sdr_file.empty() && std::filesystem::file_size(saved.sdr_file) > 100, "Sharing copy was not saved");
+				std::cout << "Full capture, transform and save completed\n";
+			}
+			return 0;
+		}
+		Check(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)), "COM initialization failed");
+		Near(screenshot::HalfToFloat(0x3c00), 1.0);
+		Near(screenshot::HalfToFloat(0xc000), -2.0);
+		Near(screenshot::HalfToFloat(1), std::ldexp(1.0, -24), 1e-12);
+		for (const auto& color : { std::array<float, 3> { .2f, .5f, .9f }, std::array<float, 3> { 10.0f, 10.0f, 10.0f } })
+		{
+			const auto roundtrip = screenshot::Linear2020To709(screenshot::Linear709To2020(color));
+			for (size_t c = 0; c < 3; ++c)
+				Near(roundtrip[c], color[c]);
+		}
+		screenshot::Image image { 3, 1, false, { { .2f, .5f, .9f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f } } };
+		screenshot::Request request;
+		request.settings.HdrFix = false;
+		auto processed = screenshot::Process(image, request);
+		for (size_t i = 0; i < image.pixels.size(); ++i)
+			for (size_t c = 0; c < 3; ++c)
+				Near(processed.pixels[i][c], image.pixels[i][c]);
+		request.matrix = matrix_color::SaturationMatrix(0.0f);
+		request.settings.Contrast = .2;
+		processed = screenshot::Process(image, request);
+		const double gray = .2 * .2126 + .5 * .7152 + .9 * .0722;
+		for (float value : processed.pixels[0])
+			Near(value, color::ApplyContrast(gray, .2, .5));
+		const auto sdr = screenshot::EncodeSdr(image, 200.0);
+		std::vector<std::uint8_t> decoded;
+		std::uint32_t width = 0, height = 0, channels = 0;
+		Check(fpng::fpng_decode_memory(sdr.data(), static_cast<std::uint32_t>(sdr.size()), decoded, width, height, channels, 3) == 0, "SDR PNG round trip failed");
+		Check(width == 3 && height == 1 && decoded[0] == 51 && decoded[1] == 128 && decoded[2] == 230, "SDR pixel mismatch");
+		image = { 3, 2, true, { { 1.0f, 1.0f, 1.0f }, { 2.5f, 2.5f, 2.5f }, { 12.5f, 12.5f, 12.5f },
+		                       { .3f, .5f, .9f }, { 0.0f, 0.0f, 0.0f }, { 5.0f, 2.0f, 1.0f } } };
+		request.matrix = matrix_color::IdentityMatrix();
+		request.settings.Contrast = 0.0;
+		processed = screenshot::Process(image, request);
+		for (size_t i = 0; i < image.pixels.size(); ++i)
+			for (size_t c = 0; c < 3; ++c)
+				Near(processed.pixels[i][c], image.pixels[i][c], .001);
+		const auto hdr = screenshot::EncodeHdr(image);
+		CheckPngChunks(hdr);
+		const auto hdr_pixels = Decode16(hdr, image.width, image.height);
+		for (size_t i = 0; i < image.pixels.size(); ++i)
+		{
+			const auto expected = screenshot::Linear709To2020(image.pixels[i]);
+			for (size_t c = 0; c < 3; ++c)
+				Near(hdr_pixels[i * 3 + c], std::lround(color::NitsToPq(expected[c] * 80.0) * 65535.0), 1.0);
+		}
+		const auto preview = screenshot::EncodeSdr(image, 200.0);
+		Check(!preview.empty(), "SDR sharing copy failed");
+		request.settings.HdrFix = true;
+		request.settings.Gamma = 2.4;
+		processed = screenshot::Process(image, request);
+		Check(processed.pixels[0][0] < image.pixels[0][0], "HDR gamma correction missing");
+		Near(processed.pixels[2][0], image.pixels[2][0], .001);
+		CoUninitialize();
+		std::cout << "Screenshot processing, SDR PNG roundtrip, HDR PNG pixels and metadata passed\n";
+		return 0;
+	}
+	catch (const std::exception& error)
+	{
+		std::cerr << error.what() << '\n';
+		return 1;
+	}
+}
