@@ -7,12 +7,15 @@
 #include <windowsx.h>
 #include <algorithm>
 #include <cstring>
+#include <memory>
+#include <type_traits>
 
 namespace ui
 {
 namespace
 {
 constexpr UINT MESSAGE_ITEM_CHOSEN = WM_APP + 40;
+constexpr COLORREF POPUP_BORDER = RGB(60, 64, 71);
 struct Popup
 {
 	HWND window {}, list {};
@@ -26,6 +29,22 @@ struct Popup
 int ScaleForDpi(const Popup& state, int n)
 {
 	return MulDiv(n, state.dpi, 96);
+}
+
+struct GdiObjectDeleter
+{
+	void operator()(HGDIOBJ object) const noexcept
+	{
+		DeleteObject(object);
+	}
+};
+
+using Region = std::unique_ptr<std::remove_pointer_t<HRGN>, GdiObjectDeleter>;
+
+Region PopupShape(const Popup& state, int width, int height, int inset = 0)
+{
+	const int diameter = std::max(1, ScaleForDpi(state, 16) - inset * 2);
+	return Region(CreateRoundRectRgn(inset, inset, width - inset, height - inset, diameter, diameter));
 }
 
 void ChooseSelectedRow(Popup& state)
@@ -109,13 +128,16 @@ void PaintPopup(Popup& state, HDC dc)
 	RECT rect {};
 	GetClientRect(state.window, &rect);
 	FillRect(dc, &rect, BackgroundBrush());
-	HPEN pen = CreatePen(PS_SOLID, 1, RGB(60, 64, 71));
-	auto old_pen = SelectObject(dc, pen);
-	auto old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
-	RoundRect(dc, 0, 0, rect.right, rect.bottom, ScaleForDpi(state, 16), ScaleForDpi(state, 16));
-	SelectObject(dc, old_brush);
-	SelectObject(dc, old_pen);
-	DeleteObject(pen);
+	// Use the window's exact contour for the border too. A separate RoundRect
+	// stroke rasterizes differently and leaves dark gaps at clipped corners.
+	auto edge = PopupShape(state, rect.right, rect.bottom);
+	const auto inside = PopupShape(state, rect.right, rect.bottom, 1);
+	if (edge && inside)
+	{
+		CombineRgn(edge.get(), edge.get(), inside.get(), RGN_DIFF);
+		SetDCBrushColor(dc, POPUP_BORDER);
+		FillRgn(dc, edge.get(), static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+	}
 	if (state.compact)
 		return;
 	if (state.icon)
@@ -203,10 +225,9 @@ LRESULT CALLBACK TrayPopupWindowProc(HWND window, UINT message, WPARAM w_param, 
 			           width - ScaleForDpi(*state, margin * 2), height, TRUE);
 			SetWindowPos(window, nullptr, 0, 0, width, height + ScaleForDpi(*state, extra),
 			             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-			HRGN region = CreateRoundRectRgn(0, 0, width + 1, height + ScaleForDpi(*state, extra) + 1,
-			                                 ScaleForDpi(*state, 16), ScaleForDpi(*state, 16));
-			if (!SetWindowRgn(window, region, FALSE))
-				DeleteObject(region);
+			auto region = PopupShape(*state, width, height + ScaleForDpi(*state, extra));
+			if (region && SetWindowRgn(window, region.get(), FALSE))
+				region.release(); // Windows owns the region after success.
 			for (size_t i = 0; i < state->items->size(); ++i)
 				if ((*state->items)[i].enabled)
 				{
@@ -508,6 +529,52 @@ bool PopupPaintTest(Popup& state)
 	return ok;
 }
 
+// Check the actual clipping mask against every exposed edge pixel, including
+// corners, over a contrasting background that reveals missing border pixels.
+bool PopupEdgeTest(Popup& state)
+{
+	RECT bounds {};
+	GetClientRect(state.window, &bounds);
+	HDC screen = GetDC(state.window);
+	const auto delete_dc = [](HDC dc) { DeleteDC(dc); };
+	const std::unique_ptr<std::remove_pointer_t<HDC>, decltype(delete_dc)> memory(CreateCompatibleDC(screen), delete_dc);
+	const std::unique_ptr<std::remove_pointer_t<HBITMAP>, GdiObjectDeleter> image(
+		CreateCompatibleBitmap(screen, bounds.right, bounds.bottom));
+	ReleaseDC(state.window, screen);
+	if (!memory || !image)
+		return false;
+	const HDC dc = memory.get();
+	const auto old = SelectObject(dc, image.get());
+	FillRect(dc, &bounds, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+	const Region shape(CreateRectRgn(0, 0, 0, 0));
+	bool ok = shape && GetWindowRgn(state.window, shape.get()) != ERROR;
+	SelectClipRgn(dc, shape.get());
+	PaintPopup(state, dc);
+	GdiFlush();
+	for (int y = 0; ok && y < bounds.bottom; ++y)
+	{
+		int left = 0, right = bounds.right - 1;
+		while (left < bounds.right && !PtInRegion(shape.get(), left, y))
+			++left;
+		while (right >= left && !PtInRegion(shape.get(), right, y))
+			--right;
+		if (left <= right && (GetPixel(dc, left, y) != POPUP_BORDER || GetPixel(dc, right, y) != POPUP_BORDER))
+			ok = false;
+	}
+	for (int x = 0; ok && x < bounds.right; ++x)
+	{
+		int top = 0, bottom = bounds.bottom - 1;
+		while (top < bounds.bottom && !PtInRegion(shape.get(), x, top))
+			++top;
+		while (bottom >= top && !PtInRegion(shape.get(), x, bottom))
+			--bottom;
+		if (top <= bottom && (GetPixel(dc, x, top) != POPUP_BORDER || GetPixel(dc, x, bottom) != POPUP_BORDER))
+			ok = false;
+	}
+	SelectObject(dc, old);
+	return ok;
+}
+
 int PopupSelfTest(HWND owner)
 {
 	const std::vector<MenuItem> items { { 10, L"Unavailable", L"", false, false, false },
@@ -525,6 +592,11 @@ int PopupSelfTest(HWND owner)
 		DestroyWindow(window);
 		return 11;
 	}
+	if (!PopupEdgeTest(state))
+	{
+		DestroyWindow(window);
+		return 14;
+	}
 	state.compact = true;
 	DestroyWindow(window);
 	window = CreatePopupWindow(owner, state, point);
@@ -534,6 +606,11 @@ int PopupSelfTest(HWND owner)
 	{
 		DestroyWindow(window);
 		return 13;
+	}
+	if (!PopupEdgeTest(state))
+	{
+		DestroyWindow(window);
+		return 15;
 	}
 	SendMessageW(state.list, LB_SETCURSEL, 0, 0);
 	SendMessageW(state.list, WM_KEYDOWN, VK_RETURN, 0);
