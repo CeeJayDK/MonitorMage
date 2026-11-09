@@ -1,0 +1,88 @@
+MonitorMage - gamut expansion investigation, 2026-11-10
+
+FIRST TARGET
+SDR games/pictures on the LG OLED B2 while Windows HDR is enabled.
+Basic, optional sRGB-to-Display-P3 primary expansion, preserving D65 neutrals.
+This is intentional enhancement, not a claim of calibrated accuracy.
+
+BACKEND
+Investigate Windows MHC2 first: a linear-light XYZ matrix plus output curves,
+implemented by the existing GPU display pipeline on capable configurations.
+Do not use the encoded-RGB Magnification saturation matrix as a substitute.
+NVIDIA's private color-conversion path is a possible vendor-specific fallback;
+it must be checked separately for HDR compatibility. No DWM hooking planned.
+
+CURRENT FINDINGS
+The GTX 1660 is running WDDM 2.7 on Windows 10 build 19045. MHC2's capability
+query export is unavailable here. This is inconclusive, not evidence that the
+hardware can or cannot activate an MHC2 profile.
+
+The LG is the only active output, using PQ/BT.2020 signaling (DXGI enum 12).
+Windows reports sRGB-like primaries and luminance of 1499/799 nits. These are
+reported metadata, not measured OLED B2 behavior; they must not be presented
+as the TV's measured gamut or brightness.
+
+Current standard profile: CalibratedDisplayProfile-12.icc, with no MHC2 tag.
+There is no reported Advanced Color default profile association. The original
+profile contains legacy MS00 calibration data, which the prototype preserves.
+
+MATH
+Column-vector linear-light matrices. The MHC2 transform is XYZ-to-XYZ only;
+Windows supplies the source RGB-to-XYZ and XYZ-to-wire-RGB conversions.
+At strength t: A_t = (1-t) A_sRGB + t A_P3; M = A_t * inverse(A_sRGB).
+Equal D65 white points preserve all neutral levels and black.
+
+P3's red corner lies slightly outside BT.2020. A strictly matrix-only path
+needs a conservative strength ceiling to avoid negative wire-RGB components.
+Calculated ceiling for this mapping: 0.931238 of the raw primary remap.
+The prepared comparison uses 50% of that safe range (raw t about 0.465619).
+It does not claim to match the physical panel boundary or protect skin tones.
+Selective/hue-dependent boundary compression needs a more flexible transform.
+
+PREPARED, NOT ACTIVATED
+The read-only probe reports display metadata and reads profile associations.
+Its --prepare-profiles mode only writes local ICC files; it does not install,
+associate or activate anything. Windows successfully opens both prepared files:
+  reports/gamut-profile-pair-20261110/MonitorMage-Gamut-Identity.icc
+  reports/gamut-profile-pair-20261110/MonitorMage-Gamut-P3-50.icc
+
+These preserve original tags, add the required luminance tag if absent, and
+add a matrix-only MHC2 tag with identity output LUTs. The constructor refuses
+to overwrite an existing MHC2 calibration. Luminance values in this initial
+LG-only fixture come from its current report, not measurements.
+
+NEXT VISUAL GATE
+1. Snapshot active display identity/mode, calibration and all affected profile
+   associations, including whether an Advanced Color default is absent.
+2. Prepare an independent, bounded rollback process before applying a profile.
+3. Temporarily activate identity first. If that changes brightness/gamma, stop
+   and investigate loader/calibration interaction before trying expansion.
+4. If identity is visually unchanged, compare the restrained expansion against
+   it with a colorful SDR image and neutral ramp, then restore the original.
+5. Read back restored associations. API success alone cannot prove the matrix
+   affected scanout; obtain the user's visual result before exposing a slider.
+
+INTEGRATION AFTER HARDWARE VALIDATION
+- Gamut expansion effect: strength plus a reference target; 0% preserves the
+  existing appearance. Clearly label supported configurations.
+- The MHC2 matrix acts on the whole output, including native HDR content.
+  Do not promise SDR-only selection or use a white-level threshold as proof.
+  Provide an application-profile opt-out for native HDR games.
+- Compose with existing calibration, Night light and curves in their actual
+  pipeline order. Hardware stage order cannot be freely rearranged in the UI.
+- Extend screenshot processing to bake in the same expansion once supported.
+- Verify bypass, crash restoration, display changes and zero idle polling.
+
+VALIDATION
+Tests cover published sRGB matrix values, inverses, neutral preservation,
+primary remapping, wire-range bounds, ICC serialization and original-tag
+preservation. The prototype is not yet a MonitorMage editor feature, and
+the application executable remains 0.115.0.
+
+REFERENCES
+https://learn.microsoft.com/en-us/windows/win32/wcs/display-calibration-mhc
+https://github.com/guzenco/msovideo_srgb
+https://github.com/ledoge/novideo_srgb
+
+The profile writer is an independent implementation of Microsoft's published
+format. No GPL source from the comparison applications was copied into it.
