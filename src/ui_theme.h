@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <array>
 #include <functional>
+#include <string>
 #include "window_geometry.h"
 namespace ui
 {
@@ -53,6 +54,7 @@ inline int ScaleForDpi(HWND window, int value)
 }
 
 HBRUSH BackgroundBrush();
+std::wstring ShortcutName(WORD shortcut);
 void SetFontFamily(const wchar_t*);
 const wchar_t* FontFamily();
 void RefreshCaptionFont(HWND);

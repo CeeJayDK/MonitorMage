@@ -20,22 +20,7 @@ static bool IsValidHotkey(WORD shortcut)
 
 std::wstring HotkeyName(WORD shortcut)
 {
-	std::wstring name;
-	if (HIBYTE(shortcut) & HOTKEYF_CONTROL)
-		name += L"Ctrl+";
-	if (HIBYTE(shortcut) & HOTKEYF_ALT)
-		name += L"Alt+";
-	if (HIBYTE(shortcut) & HOTKEYF_SHIFT)
-		name += L"Shift+";
-	wchar_t key_name[80] {};
-	LONG scan = static_cast<LONG>(MapVirtualKeyW(LOBYTE(shortcut), MAPVK_VK_TO_VSC) << 16);
-	if (HIBYTE(shortcut) & HOTKEYF_EXT)
-		scan |= 1 << 24;
-	if (GetKeyNameTextW(scan, key_name, static_cast<int>(std::size(key_name))))
-		name += key_name;
-	else
-		name += L"key " + std::to_wstring(LOBYTE(shortcut));
-	return name;
+	return ui::ShortcutName(shortcut);
 }
 
 bool BindHotkey(WORD shortcut)

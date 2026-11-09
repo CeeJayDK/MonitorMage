@@ -5,6 +5,8 @@ namespace app
 {
 int RunHotkeySelfTest()
 {
+	if (HotkeyName(MAKEWORD(VK_SNAPSHOT, HOTKEYF_CONTROL | HOTKEYF_SHIFT)) != L"Ctrl+Shift+Print Screen")
+		return 5;
 	// Real Windows registration collisions, with no key injection or display changes.
 	main_window = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, app_instance, nullptr);
 	HWND other = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, app_instance, nullptr);
@@ -1563,10 +1565,16 @@ static int TestShortcutCapture()
 	SetKeyboardState(keys);
 	SendMessageW(shortcut_control, WM_KEYUP, VK_SHIFT, 0);
 	const WORD captured = static_cast<WORD>(SendMessageW(shortcut_control, HKM_GETHOTKEY, 0, 0));
+	keys[VK_SHIFT] = keys[VK_LSHIFT] = keys[VK_CONTROL] = keys[VK_LCONTROL] = 0x80;
+	SetKeyboardState(keys);
+	SendMessageW(shortcut_control, WM_KEYUP, VK_SNAPSHOT, 0);
+	const WORD print_screen = static_cast<WORD>(SendMessageW(shortcut_control, HKM_GETHOTKEY, 0, 0));
 	SetKeyboardState(previous_keys);
 	SendMessageW(shortcut_control, HKM_SETHOTKEY, active_shortcut, 0);
 	if (captured != MAKEWORD(VK_F20, HOTKEYF_SHIFT))
 		return 172;
+	if (print_screen != MAKEWORD(VK_SNAPSHOT, HOTKEYF_CONTROL | HOTKEYF_SHIFT))
+		return 173;
 	return 0;
 }
 

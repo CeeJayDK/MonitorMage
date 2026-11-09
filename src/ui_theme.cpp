@@ -13,6 +13,30 @@
 
 namespace ui
 {
+std::wstring ShortcutName(WORD shortcut)
+{
+	if (!LOBYTE(shortcut))
+		return L"Press shortcut";
+	std::wstring text;
+	if (HIBYTE(shortcut) & HOTKEYF_CONTROL)
+		text += L"Ctrl+";
+	if (HIBYTE(shortcut) & HOTKEYF_ALT)
+		text += L"Alt+";
+	if (HIBYTE(shortcut) & HOTKEYF_SHIFT)
+		text += L"Shift+";
+	// MapVirtualKey does not provide a usable key name for Print Screen on
+	// every keyboard. Use one label for shortcut fields and menu reminders.
+	if (LOBYTE(shortcut) == VK_SNAPSHOT)
+		return text + L"Print Screen";
+	wchar_t key[128] {};
+	LONG scan = static_cast<LONG>(MapVirtualKeyW(LOBYTE(shortcut), MAPVK_VK_TO_VSC) << 16);
+	if (HIBYTE(shortcut) & HOTKEYF_EXT)
+		scan |= 1 << 24;
+	if (GetKeyNameTextW(scan, key, static_cast<int>(std::size(key))))
+		return text + key;
+	return text + L"key " + std::to_wstring(LOBYTE(shortcut));
+}
+
 namespace
 {
 HRGN TooltipShape(HWND tip, int inset = 0)
@@ -1423,24 +1447,7 @@ void PaintControl(HWND window, HDC dc)
 		FillRoundedRect(dc, rect, THEME_SURFACE, (focused || hover) ? THEME_FOCUS_BORDER : THEME_BORDER,
 		                ScaleForDpi(window, 4));
 		const WORD shortcut = static_cast<WORD>(SendMessageW(window, HKM_GETHOTKEY, 0, 0));
-		std::wstring text;
-		if (HIBYTE(shortcut) & HOTKEYF_CONTROL)
-			text += L"Ctrl+";
-		if (HIBYTE(shortcut) & HOTKEYF_ALT)
-			text += L"Alt+";
-		if (HIBYTE(shortcut) & HOTKEYF_SHIFT)
-			text += L"Shift+";
-		if (LOBYTE(shortcut))
-		{
-			wchar_t key[128] {};
-			LONG scan = static_cast<LONG>(MapVirtualKeyW(LOBYTE(shortcut), MAPVK_VK_TO_VSC) << 16);
-			if (HIBYTE(shortcut) & HOTKEYF_EXT)
-				scan |= 1 << 24;
-			GetKeyNameTextW(scan, key, 128);
-			text += key;
-		}
-		else
-			text = L"Press shortcut";
+		const auto text = ShortcutName(shortcut);
 		RECT label = rect;
 		label.left += ScaleForDpi(window, 8);
 		DrawTextW(dc, text.c_str(), -1, &label, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
@@ -1559,6 +1566,21 @@ LRESULT CALLBACK SliderPaintProc(HWND window, UINT message, WPARAM w_param, LPAR
 
 LRESULT CALLBACK ThemedControlProc(HWND window, UINT message, WPARAM w_param, LPARAM l_param, UINT_PTR, DWORD_PTR)
 {
+	// Print Screen commonly arrives only as a key-up event, which the native
+	// shortcut control otherwise misses. Keep this behavior shared by all fields.
+	if (message == WM_KEYUP && w_param == VK_SNAPSHOT)
+	{
+		wchar_t cls[40] {};
+		GetClassNameW(window, cls, static_cast<int>(std::size(cls)));
+		if (wcscmp(cls, HOTKEY_CLASSW) == 0)
+		{
+			const BYTE flags = ((GetKeyState(VK_CONTROL) & 0x8000) ? HOTKEYF_CONTROL : 0) |
+			                   ((GetKeyState(VK_MENU) & 0x8000) ? HOTKEYF_ALT : 0) |
+			                   ((GetKeyState(VK_SHIFT) & 0x8000) ? HOTKEYF_SHIFT : 0);
+			SendMessageW(window, HKM_SETHOTKEY, MAKEWORD(VK_SNAPSHOT, flags), 0);
+			return 0;
+		}
+	}
 	switch (message)
 	{
 		case WM_SIZE:

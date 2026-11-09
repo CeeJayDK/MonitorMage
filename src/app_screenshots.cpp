@@ -11,7 +11,7 @@ constexpr int SCREENSHOT_HOTKEY = 1030;
 constexpr UINT MESSAGE_SCREENSHOT_DONE = WM_APP + 61;
 constexpr int ID_FOLDER = 1000, ID_CORRECTIONS = 1001, ID_SDR_COPY = 1002, ID_KEY = 1003,
 	          ID_FOLDER_OPEN = 1004, ID_NOTICE = 1005;
-constexpr WORD DEFAULT_SHORTCUT = MAKEWORD(VK_F10, HOTKEYF_CONTROL | HOTKEYF_ALT);
+constexpr WORD DEFAULT_SHORTCUT = MAKEWORD(VK_SNAPSHOT, HOTKEYF_CONTROL | HOTKEYF_SHIFT);
 struct Options
 {
 	bool corrections = false, sdr_copy = true;
@@ -306,6 +306,10 @@ bool HandleScreenshotMessage(UINT message, WPARAM w_param)
 {
 	if (message == WM_HOTKEY && shortcut_bound && w_param == static_cast<WPARAM>(shortcut_id))
 	{
+		wchar_t cls[40] {};
+		GetClassNameW(GetFocus(), cls, static_cast<int>(std::size(cls)));
+		if (wcscmp(cls, HOTKEY_CLASSW) == 0)
+			return true; // Editing a shortcut must not take a screenshot.
 		TakeScreenshot();
 		return true;
 	}
