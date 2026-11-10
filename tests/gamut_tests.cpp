@@ -108,6 +108,21 @@ int main()
 		try { mhc::Build(profile, gamut::IDENTITY, .01, 1000.0, 200.0); }
 		catch (const std::invalid_argument&) { calibration_preserved = true; }
 		Check(calibration_preserved, "An existing MHC2 calibration was overwritten");
+		const std::array<std::vector<double>, 3> curves { std::vector<double> { 0.0, 1.0 },
+			std::vector<double> { 0.0, .9 }, std::vector<double> { .1, 1.0 } };
+		const auto curved_tags = mhc::ReadTags(mhc::Build(baseline, gamut::IDENTITY, .01, 1000.0, 200.0, &curves));
+		const auto& curved = curved_tags.back().data;
+		Check(mhc::Read32(curved, 8) == 2, "MHC2 LUT count missing");
+		for (size_t channel = 0; channel < 3; ++channel)
+		{
+			const size_t offset = mhc::Read32(curved, 24 + channel * 4);
+			Check(offset == 84 + channel * 16 && mhc::Read32(curved, offset) == 0x73663332 &&
+			      mhc::Read32(curved, offset + 4) == 0, "MHC2 LUT offset or signature is incorrect");
+			for (size_t sample = 0; sample < 2; ++sample)
+				Check(mhc::Read32(curved, offset + 8 + sample * 4) ==
+				      static_cast<std::uint32_t>(std::lround(curves[channel][sample] * 65536.0)),
+				      "MHC2 curve sample was not preserved");
+		}
 		std::cout << "Gamut matrices: standard primaries, neutral preservation, endpoint mapping and HDR signal bounds passed\n";
 		return 0;
 	}

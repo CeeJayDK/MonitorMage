@@ -67,7 +67,8 @@ inline std::vector<Tag> ReadTags(const Bytes& profile)
 }
 
 inline Bytes Build(const Bytes& baseline, const gamut::Matrix& matrix,
-	               double min_nits, double peak_nits, double full_frame_nits)
+	               double min_nits, double peak_nits, double full_frame_nits,
+	               const std::array<std::vector<double>, 3>* curves = nullptr)
 {
 	if (!std::isfinite(min_nits) || !std::isfinite(peak_nits) || !std::isfinite(full_frame_nits) ||
 	    min_nits < 0.0 || peak_nits <= min_nits || full_frame_nits <= min_nits || full_frame_nits > peak_nits)
@@ -90,16 +91,42 @@ inline Bytes Build(const Bytes& baseline, const gamut::Matrix& matrix,
 		WriteFixed(luminance, 12, full_frame_nits);
 		tags.push_back({ LUMINANCE, std::move(luminance) });
 	}
-	Bytes transform(84, 0);
+	size_t entries = 0;
+	if (curves)
+	{
+		entries = (*curves)[0].size();
+		if (entries < 2 || entries > 4096)
+			throw std::invalid_argument("MHC2 curves need 2 to 4096 entries");
+		for (const auto& channel : *curves)
+		{
+			if (channel.size() != entries)
+				throw std::invalid_argument("MHC2 channel sizes differ");
+			for (double value : channel)
+				if (!std::isfinite(value) || value < 0.0 || value > 1.0)
+					throw std::invalid_argument("MHC2 curve values must be normalized");
+		}
+	}
+	const size_t curve_bytes = entries ? 8 + entries * 4 : 0;
+	Bytes transform(84 + curve_bytes * 3, 0);
 	Write32(transform, 0, MHC2);
+	Write32(transform, 8, static_cast<std::uint32_t>(entries));
 	WriteFixed(transform, 12, min_nits);
 	WriteFixed(transform, 16, peak_nits);
 	Write32(transform, 20, 36);
-	// LUT count and all LUT offsets remain zero: identity. Keep the 3x4
-	// matrix's ignored fourth column zero and preserve the original ICC tags.
+	// A missing curve means identity. Keep the 3x4 matrix's ignored fourth
+	// column zero and preserve the original ICC tags.
 	for (size_t row = 0; row < 3; ++row)
 		for (size_t column = 0; column < 3; ++column)
 			WriteFixed(transform, 36 + (row * 4 + column) * 4, matrix[row][column]);
+	if (curves)
+		for (size_t channel = 0; channel < 3; ++channel)
+		{
+			const size_t offset = 84 + channel * curve_bytes;
+			Write32(transform, 24 + channel * 4, static_cast<std::uint32_t>(offset));
+			Write32(transform, offset, 0x73663332); // sf32, followed by reserved zero.
+			for (size_t sample = 0; sample < entries; ++sample)
+				WriteFixed(transform, offset + 8 + sample * 4, (*curves)[channel][sample]);
+		}
 	tags.push_back({ MHC2, std::move(transform) });
 	Bytes profile(baseline.begin(), baseline.begin() + 128);
 	// The optional ICC v4 profile ID no longer describes the modified bytes.

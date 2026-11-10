@@ -86,3 +86,39 @@ https://github.com/ledoge/novideo_srgb
 
 The profile writer is an independent implementation of Microsoft's published
 format. No GPL source from the comparison applications was copied into it.
+
+LIVE IDENTITY TEST FOLLOW-UP
+The timed test helper is tools/Test-MhcProfile.ps1. It is development-only;
+MonitorMage itself does not depend on PowerShell or its C# interop declarations.
+It snapshots the display, gamma ramp and original profile-scope preference,
+arms a separate hidden rollback process before activation, and verifies the
+original associations, scope and ramp after restoring. Temporary installed
+profile files were removed after each completed attempt.
+
+The system-wide Advanced Color path returned success without a confirmed
+default. The per-user path, with an explicit default-selection call, did
+confirm activation on this machine. The original system-wide preference was
+restored afterward. This is a result for this Windows installation, not a
+general assertion about all Windows 10 systems.
+
+The user observed that the first matrix-identity/curve-identity profile looked
+as though the existing HDR gamma fix had been disabled. Expansion was therefore
+not attempted. An identity MHC2 LUT is not a promise to preserve an already
+loaded legacy gamma adjustment: taking ownership of the output pipeline can
+replace it.
+
+The writer now also supports explicit per-channel MHC2 curves. A second local
+profile pair in reports/gamut-profile-with-gamma-20261110 contains the captured
+256-entry Windows gamma ramp, normalized into MHC2 sf32 curve elements.
+Only its matrix-identity variant has been activated so far. Visual confirmation
+of preservation is pending; no expansion profile has been applied.
+
+During that second test, legacy GDI gamma readback became the neutral i*256
+ramp, while the associated MHC2 profile contained the 256-entry curves. This
+does not prove that the MHC2 curves reached scanout; the user's observation is
+needed. The original GDI ramp was restored and verified after the test.
+
+Driver-reported primaries also changed under the derived MHC2 profile to match
+the baseline ICC colorant tags (approximately red .648/.330, green .323/.602).
+They differ from the original reported metadata. Resolve this ICC/metadata
+interaction before claiming a fully transparent zero-strength backend.

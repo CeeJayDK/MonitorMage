@@ -154,7 +154,7 @@ int wmain(int argc, wchar_t** argv)
 {
 	try
 	{
-		if (argc == 4 && std::wstring(argv[1]) == L"--prepare-profiles")
+		if ((argc == 4 || argc == 5) && std::wstring(argv[1]) == L"--prepare-profiles")
 		{
 			const std::filesystem::path baseline_path(argv[2]), folder(argv[3]);
 			std::ifstream input(baseline_path, std::ios::binary | std::ios::ate);
@@ -166,14 +166,31 @@ int wmain(int argc, wchar_t** argv)
 			if (!input)
 				throw std::runtime_error("Baseline profile read failed");
 			std::filesystem::create_directories(folder);
+			std::array<std::vector<double>, 3> curves;
+			if (argc == 5)
+			{
+				std::ifstream ramp_file(std::filesystem::path(argv[4]), std::ios::binary);
+				std::array<unsigned char, 1536> ramp {};
+				ramp_file.read(reinterpret_cast<char*>(ramp.data()), static_cast<std::streamsize>(ramp.size()));
+				if (!ramp_file || ramp_file.peek() != std::char_traits<char>::eof())
+					throw std::runtime_error("A captured Windows gamma ramp must contain exactly 1536 bytes");
+				for (size_t channel = 0; channel < 3; ++channel)
+					for (size_t sample = 0; sample < 256; ++sample)
+					{
+						const size_t at = (channel * 256 + sample) * 2;
+						curves[channel].push_back((ramp[at] + static_cast<unsigned>(ramp[at + 1]) * 256) / 65535.0);
+					}
+			}
 			const double limit = gamut::MaximumWireStrength(gamut::SRGB, gamut::DISPLAY_P3, gamut::BT2020);
 			// The current LG report supplies these metadata values. They are
 			// retained for a controlled experiment, not claimed as measurements.
 			for (int stage = 0; stage < 2; ++stage)
 			{
 				const auto matrix = gamut::ExpansionXyz(gamut::SRGB, gamut::DISPLAY_P3, stage * .5 * limit);
-				const auto bytes = mhc::Build(baseline, matrix, .01, 1499.0, 799.0);
-				const auto file = folder / (stage == 0 ? L"MonitorMage-Gamut-Identity.icc" : L"MonitorMage-Gamut-P3-50.icc");
+				const auto bytes = mhc::Build(baseline, matrix, .01, 1499.0, 799.0, argc == 5 ? &curves : nullptr);
+				const std::wstring suffix = argc == 5 ? L"-WithGamma.icc" : L".icc";
+				const auto file = folder / ((stage == 0 ? std::wstring(L"MonitorMage-Gamut-Identity") :
+				                                            std::wstring(L"MonitorMage-Gamut-P3-50")) + suffix);
 				if (std::filesystem::exists(file))
 					throw std::runtime_error("An output profile already exists; choose a new folder");
 				std::ofstream output(file, std::ios::binary);
