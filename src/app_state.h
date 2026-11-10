@@ -32,6 +32,7 @@
 #include "matrix_preview.h"
 #include "matrix_effect.h"
 #include "matrix_recovery.h"
+#include "display_recovery.h"
 #include "rgb_plot.h"
 #include "paint_buffer.h"
 #include "effect_list.h"
@@ -74,6 +75,7 @@ constexpr int ID_COLOR_FILTER_CHOICE = 142, ID_COLOR_FILTER_SETTINGS = 143;
 constexpr UINT_PTR TIMER_COLOR_FILTER = 907;
 constexpr UINT_PTR TIMER_NIGHT = 908;
 constexpr UINT_PTR TIMER_MATRIX_RECOVERY = 909;
+constexpr UINT_PTR TIMER_FULLSCREEN = 910;
 inline matrix_effect::Recovery matrix_recovery;
 constexpr int ID_NIGHT_SCHEDULE = 148, ID_NIGHT_START = 149, ID_NIGHT_END = 150, ID_NIGHT_INCLUDE = 151,
 			  ID_NIGHT_DISPLAY = 152;
@@ -178,6 +180,11 @@ inline std::wstring hotkey_message;
 inline HANDLE active_test = nullptr;
 using Source = live::Output;
 inline std::vector<Source> display_sources;
+inline Source display_preference;
+inline display_recovery::Window display_settling;
+inline display_recovery::Window fullscreen_watch;
+inline bool recovering_display = false, display_waiting = false, foreground_fullscreen = false;
+inline bool force_profile_refresh = false;
 inline live::Session live_session;
 inline matrix_effect::Controller matrix_session;
 inline std::wstring matrix_message;
@@ -314,6 +321,7 @@ live::Settings CurrentSettings();
 void UpdateNightLightSchedule();
 int DisableLiveCorrections(bool retain_request = false);
 bool WaitForDisplay();
+void ScheduleDisplayRecovery(unsigned delay = 500, bool force_profile = false);
 void ApplyLiveCorrections();
 void EnableLiveCorrections();
 void ToggleBypass();

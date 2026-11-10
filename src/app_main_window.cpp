@@ -796,6 +796,13 @@ static void ChangeShortcut()
 static void ChangeDisplaySource()
 {
 	const auto source_index = SelectedSourceIndex();
+	if (source_index >= 0 && static_cast<size_t>(source_index) < display_sources.size())
+		display_preference = display_sources[source_index];
+	if (live_session.IsActive() && display_preference.identity != live_output.identity)
+	{
+		const int stopped = DisableLiveCorrections(true);
+		if (stopped != 0 && stopped != 10 && stopped != 11) { RefreshInterface(); return; }
+	}
 	hdr_state = source_index >= 0 && static_cast<size_t>(source_index) < display_sources.size()
 	                ? hdr::ReadHdrState(display_sources[source_index].name)
 	                : hdr::State {};
@@ -1081,9 +1088,7 @@ static void OnHdrTimer(HWND hwnd)
 	{
 		hdr_pending = false;
 		RefreshSources();
-		const auto source_index = SelectedSourceIndex();
-		if (hdr_resume && source_index >= 0 && static_cast<size_t>(source_index) < display_sources.size() &&
-		    display_sources[source_index].name == hdr_source)
+		if (hdr_resume)
 		{
 			corrections_requested = true;
 			ReconcileLiveCorrections();
@@ -1091,6 +1096,7 @@ static void OnHdrTimer(HWND hwnd)
 		else
 			live_message = hdr_desired ? L"Windows HDR is on." : L"Windows HDR is off.";
 		hdr_resume = false;
+		if (corrections_requested) ScheduleDisplayRecovery(500, true);
 		RefreshInterface();
 	}
 	else if (++hdr_attempts < 6)
@@ -1098,14 +1104,33 @@ static void OnHdrTimer(HWND hwnd)
 	else
 	{
 		hdr_pending = false;
+		const bool resume = hdr_resume;
 		hdr_resume = false;
-		mode_reset_pending = false;
 		RefreshSources();
-		live_message =
-			L"MonitorMage could not confirm the HDR change. Check Windows display settings, then turn MonitorMage on again.";
-		live_error = true;
+		corrections_requested = resume;
+		mode_reset_pending = resume;
+		live_message = L"Windows HDR did not finish changing. Restoring your adjustments.";
+		live_error = false;
+		if (resume) ScheduleDisplayRecovery(500, true);
 		RefreshInterface();
 	}
+}
+
+static bool IsFullscreenWindow(HWND window)
+{
+	if (!window || IsIconic(window)) return false;
+	DWORD process = 0;
+	GetWindowThreadProcessId(window, &process);
+	if (process == GetCurrentProcessId()) return false;
+	wchar_t name[64] {};
+	GetClassNameW(window, name, 64);
+	for (const auto* shell : { L"Progman", L"WorkerW", L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd" })
+		if (wcscmp(name, shell) == 0) return false;
+	RECT bounds {};
+	MONITORINFO monitor { sizeof(monitor) };
+	if (!GetWindowRect(window, &bounds) || !GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) return false;
+	return bounds.left <= monitor.rcMonitor.left && bounds.top <= monitor.rcMonitor.top &&
+		bounds.right >= monitor.rcMonitor.right && bounds.bottom >= monitor.rcMonitor.bottom;
 }
 
 static void OnForegroundTimer(HWND hwnd)
@@ -1114,7 +1139,32 @@ static void OnForegroundTimer(HWND hwnd)
 	CheckForegroundProgram(pending_foreground);
 	SyncColorMatrix(true);
 	ScheduleColorMatrixRecovery();
+	const bool fullscreen = IsFullscreenWindow(GetForegroundWindow());
+	if (corrections_requested && (fullscreen || foreground_fullscreen)) ScheduleDisplayRecovery(250, true);
+	foreground_fullscreen = fullscreen;
+	if (corrections_requested && !power_suspended && !hdr_pending)
+	{
+		fullscreen_watch.Start();
+		SetTimer(hwnd, TIMER_FULLSCREEN, fullscreen_watch.NextDelay(), nullptr);
+	}
 	pending_foreground = nullptr;
+}
+
+static void OnFullscreenTimer(HWND hwnd)
+{
+	KillTimer(hwnd, TIMER_FULLSCREEN);
+	if (!corrections_requested || power_suspended || hdr_pending)
+	{
+		fullscreen_watch.Stop();
+		return;
+	}
+	// Games may create a small loading window before becoming fullscreen.
+	// These checks inspect window geometry only; ordinary app focus does not
+	// trigger display discovery or LUT writes, and the watch then expires.
+	const bool fullscreen = IsFullscreenWindow(GetForegroundWindow());
+	if (fullscreen != foreground_fullscreen) ScheduleDisplayRecovery(250, true);
+	foreground_fullscreen = fullscreen;
+	if (const auto delay = fullscreen_watch.NextDelay()) SetTimer(hwnd, TIMER_FULLSCREEN, delay, nullptr);
 }
 
 static void OnMatrixRecoveryTimer(HWND hwnd)
@@ -1154,6 +1204,13 @@ static void OnIdleTimer(HWND hwnd)
 static void OnDisplayTimer(HWND hwnd)
 {
 	KillTimer(hwnd, TIMER_DISPLAY);
+	SourceQueryBatch query_batch;
+	struct RecoveryScope
+	{
+		bool previous = recovering_display;
+		explicit RecoveryScope(bool active) { recovering_display = active; }
+		~RecoveryScope() { recovering_display = previous; }
+	} recovery(display_settling.IsActive() || display_retry_pending || resume_after_wake || display_waiting);
 	RefreshSources();
 	SyncColorMatrix(true);
 	ScheduleColorMatrixRecovery();
@@ -1161,6 +1218,10 @@ static void OnDisplayTimer(HWND hwnd)
 	if (resume_after_wake)
 		resume_after_wake = false;
 	ReconcileLiveCorrections();
+	force_profile_refresh = false;
+	if (corrections_requested && !power_suspended && !hdr_pending)
+		if (const auto delay = display_settling.NextDelay()) SetTimer(hwnd, TIMER_DISPLAY, delay, nullptr);
+	if (!corrections_requested || power_suspended || hdr_pending) display_settling.Stop();
 	RefreshInterface();
 }
 
@@ -1183,6 +1244,9 @@ static void OnTimer(HWND hwnd, WPARAM timer)
 			break;
 		case TIMER_MATRIX_RECOVERY:
 			OnMatrixRecoveryTimer(hwnd);
+			break;
+		case TIMER_FULLSCREEN:
+			OnFullscreenTimer(hwnd);
 			break;
 		case TIMER_PRESET:
 			FlushPresetAutosave();
@@ -1208,6 +1272,10 @@ static void OnPowerEvent(HWND hwnd, WPARAM w_param)
 	if (w_param == PBT_APMSUSPEND)
 	{
 		power_suspended = true;
+		display_settling.Stop();
+		KillTimer(hwnd, TIMER_DISPLAY);
+		fullscreen_watch.Stop();
+		KillTimer(hwnd, TIMER_FULLSCREEN);
 		resume_after_wake = corrections_requested;
 		if (live_session.IsActive())
 			profile_paused_identity = live_output.identity;
@@ -1218,13 +1286,14 @@ static void OnPowerEvent(HWND hwnd, WPARAM w_param)
 	{
 		power_suspended = false;
 		if (resume_after_wake)
-			SetTimer(hwnd, TIMER_DISPLAY, 1500, nullptr);
+			ScheduleDisplayRecovery(1500, true);
 	}
 }
 
 static void OnDestroy(HWND hwnd)
 {
 	is_closing = true;
+	KillTimer(hwnd, TIMER_FULLSCREEN);
 	KillTimer(hwnd, TIMER_MATRIX_RECOVERY);
 	// Request matrix restoration before waiting on independent LUT helpers.
 	if (!render_only)
@@ -1353,13 +1422,20 @@ LRESULT CALLBACK MainWindowProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM 
 		case WM_DISPLAYCHANGE:
 			curve_scratch.Reset();
 			[[fallthrough]];
-		case WM_SETTINGCHANGE:
 		case WM_DEVICECHANGE:
 			if (!render_only)
 			{
-				display_attempts = 0;
-				SetTimer(hwnd, TIMER_DISPLAY, 500, nullptr);
+				// Some drivers notify about our profile selection too. Discover
+				// the resulting mode, but do not start another write cycle for it.
+				const auto written = live_session.LastProfileWrite();
+				if (!written || GetTickCount64() - written >= 300) ScheduleDisplayRecovery();
+				else if (!display_settling.IsActive()) SetTimer(hwnd, TIMER_DISPLAY, 500, nullptr);
 			}
+			return 0;
+		case WM_SETTINGCHANGE:
+			// Profile activation emits this too: refresh without restarting a
+			// settling window or continuously re-selecting our own profile.
+			if (!render_only && !display_settling.IsActive()) SetTimer(hwnd, TIMER_DISPLAY, 500, nullptr);
 			return 0;
 		case WM_TIMER:
 			OnTimer(hwnd, w_param);

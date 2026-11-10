@@ -144,6 +144,16 @@ This first version affects all content on that display, pauses in SDR, and
 needs a compatible driver and display color profile outside clone mode.
 See the [short guide](GAMUT_EXPANSION.txt) for its current limits.
 
+## Automatic recovery (development build)
+
+Version 0.118.0 rechecks adjustments after display changes, waking and fullscreen
+transitions. If a display is temporarily unavailable, master power stays requested
+and the look waits for that display. A rejected adjustment can be followed by a
+valid edit without toggling power.
+
+The automated checks pass, but actual HDR/SDR, clone/TV-only, sleep and game
+transitions still need visual testing. See [the short checklist](RECOVERY_TESTS.txt).
+
 ## Build from source
 
 See [BUILDING.md](BUILDING.md) for the build requirements and commands.

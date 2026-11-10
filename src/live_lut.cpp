@@ -2,6 +2,7 @@
 #include "app_settings.h"
 #include "color_math.h"
 #include "mhc_backend.h"
+#include "ramp_writer.h"
 #include <algorithm>
 #include <cstddef>
 #include <cmath>
@@ -238,18 +239,10 @@ Snapshot ReadRecoveryData(const Shared& shared)
 int RestoreOutput(const Output& output, const Snapshot& snapshot, Shared* shared)
 {
 	DC dc(output.name);
-	Ramp current {};
-	if (!dc.handle || !GetDeviceGammaRamp(dc.handle, &current))
-		return 12;
-	const bool pending = InterlockedCompareExchange(&shared->pending, 0, 0) != 0;
-	const bool applied = InterlockedCompareExchange(&shared->applied, 0, 0) != 0;
-	if (!IsRampOurs(current, snapshot.baseline, shared->last, shared->candidate, applied, pending))
-		return 10;
-	if (!SetDeviceGammaRamp(dc.handle, const_cast<Ramp*>(&snapshot.baseline)))
-		return 13;
-	if (!GetDeviceGammaRamp(dc.handle, &current) || MaxRampDifference(current, snapshot.baseline) > 2)
-		return 14;
-	return 0;
+	if (!dc.handle) return 12;
+	return RestoreRamp({ shared->applied, shared->pending, shared->last, shared->candidate }, snapshot.baseline,
+		[&](Ramp& ramp) { return GetDeviceGammaRamp(dc.handle, &ramp) != FALSE; },
+		[&](Ramp& ramp) { return SetDeviceGammaRamp(dc.handle, &ramp) != FALSE; });
 }
 
 int RestoreSnapshot(const Snapshot& snapshot, Shared* shared)
@@ -366,11 +359,18 @@ std::vector<Output> ActiveOutputs()
 			if (!at->label.empty())
 				at->label += L" + ";
 			at->label += target.monitorFriendlyDeviceName;
-			identities[index].push_back(std::wstring(target.monitorDevicePath) + L":" + std::to_wstring(color.value) +
-			                            L":" +
-			                            std::to_wstring(modern_known ? modern.mode
-			                                            : target_hdr ? 2u
-			                                                         : 0u));
+			// Resolution/refresh changes matter even when SDR/HDR flags stay the
+			// same. Keep them inside the final field so physical monitor keys
+			// and saved Night light exclusions remain independent of the mode.
+			std::wstring mode = std::to_wstring(modern_known ? modern.mode : (target_hdr ? 2u : 0u));
+			if (path.sourceInfo.modeInfoIdx < mode_count && modes[path.sourceInfo.modeInfoIdx].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE)
+			{
+				const auto& source_mode = modes[path.sourceInfo.modeInfoIdx].sourceMode;
+				mode += L"/" + std::to_wstring(source_mode.width) + L"x" + std::to_wstring(source_mode.height);
+			}
+			mode += L"/" + std::to_wstring(path.targetInfo.refreshRate.Numerator) + L"-" +
+				std::to_wstring(path.targetInfo.refreshRate.Denominator) + L"/" + std::to_wstring(path.targetInfo.rotation);
+			identities[index].push_back(std::wstring(target.monitorDevicePath) + L":" + std::to_wstring(color.value) + L":" + mode);
 			at->supported = at->supported && color_known && mode_known && target.monitorDevicePath[0];
 			at->hdr = at->hdr || target_hdr;
 			at->safe = at->safe && mode_known && !target_hdr;
@@ -539,7 +539,8 @@ Ramp CompositionBaseline(const Ramp& captured, const Output& output, const Ramp*
 	if (carried_correction && carried_baseline && carried_output &&
 	    !DisplayTargetsFromIdentity(output.identity).empty() &&
 	    DisplayTargetsFromIdentity(output.identity) == DisplayTargetsFromIdentity(carried_output->identity) &&
-	    MaxRampDifference(captured, *carried_correction) <= 2)
+	    (MaxRampDifference(captured, *carried_correction) <= 2 ||
+	     (output.hdr == carried_output->hdr && IsIdentityRamp(captured))))
 	{
 		// Neutral calibration has the same meaning in either mode. Nonneutral
 		// calibration is reusable only within the same SDR/HDR interpretation.
@@ -571,6 +572,7 @@ struct Session::Impl
 	mhc::Prepared gamut_profile;
 	std::string gamut_issue;
 	int gamut_strength = -1;
+	ULONGLONG profile_write = 0;
 	int Finish()
 	{
 		if (!running)
@@ -609,7 +611,7 @@ bool Session::IsActive() const
 
 bool Session::HasSameDisplayMode(const Output& output) const
 {
-	return IsActive() && output.identity == _impl->snapshot.identity;
+	return IsActive() && output.identity == _impl->snapshot.identity && output.name == _impl->output.name;
 }
 
 bool Session::IsGamutActive() const
@@ -622,6 +624,11 @@ std::string Session::GamutIssue() const
 	return _impl ? _impl->gamut_issue : std::string {};
 }
 
+ULONGLONG Session::LastProfileWrite() const
+{
+	return _impl ? _impl->profile_write : 0;
+}
+
 void Session::InheritCarryOver(const Session& other)
 {
 	if (IsActive() || !other._check_carry_over)
@@ -629,6 +636,8 @@ void Session::InheritCarryOver(const Session& other)
 	_previous_correction = other._previous_correction;
 	_previous_baseline = other._previous_baseline;
 	_previous_output = other._previous_output;
+	_modes = other._modes;
+	_pending_carry = other._pending_carry ? std::make_unique<Ramp>(*other._pending_carry) : nullptr;
 	_check_carry_over = true;
 }
 
@@ -640,7 +649,7 @@ void Session::Start(const Output& requested, const Settings& settings, bool rese
 	const auto found = std::find_if(current.begin(), current.end(),
 	                                [&](const Output& output) { return output.identity == requested.identity; });
 	if (found == current.end())
-		throw std::runtime_error("Display configuration changed before activation");
+		throw Error(Failure::Temporary, "Display configuration changed before activation");
 	const Output output = *found;
 	if (!output.supported)
 		throw std::runtime_error("This display mode is not supported by the live backend");
@@ -653,20 +662,31 @@ void Session::Start(const Output& requested, const Settings& settings, bool rese
 	std::copy(output.identity.begin(), output.identity.end(), session->snapshot.identity);
 	DC dc(output.name);
 	if (!dc.handle || !GetDeviceGammaRamp(dc.handle, &session->snapshot.baseline))
-		throw std::runtime_error("Cannot capture baseline calibration");
+		throw Error(Failure::Temporary, "Cannot capture baseline calibration");
 	const Ramp captured = session->snapshot.baseline;
-	session->baseline = CompositionBaseline(captured, output, _check_carry_over ? &_previous_correction : nullptr,
+	const Ramp* carried = &_previous_correction;
+	if (_pending_carry && MaxRampDifference(captured, *_pending_carry) <= 2) carried = _pending_carry.get();
+	session->baseline = CompositionBaseline(captured, output, _check_carry_over ? carried : nullptr,
 	                                        _check_carry_over ? &_previous_baseline : nullptr,
 	                                        _check_carry_over ? &_previous_output : nullptr, reset_to_identity);
 	session->output = output;
 	const bool own_carry_over =
 		_check_carry_over && !DisplayTargetsFromIdentity(output.identity).empty() &&
 		DisplayTargetsFromIdentity(output.identity) == DisplayTargetsFromIdentity(_previous_output.identity) &&
-		MaxRampDifference(captured, _previous_correction) <= 2;
+		(MaxRampDifference(captured, *carried) <= 2 ||
+		 (output.hdr == _previous_output.hdr && IsIdentityRamp(captured)));
 	// For our own stale ramp, restore the saved clean calibration, not the
 	// stale correction. For an external HDR fix, preserve exactly what we found.
 	if (own_carry_over || reset_to_identity)
 		session->snapshot.baseline = session->baseline;
+	if (own_carry_over && !reset_to_identity)
+		if (const auto* remembered = _modes.Find(output.identity))
+		{
+			// Returning from a game's resolution must recover this mode's
+			// calibration, rather than the gamma used by the game mode.
+			session->baseline = remembered->composition;
+			session->snapshot.baseline = remembered->restore;
+		}
 	session->file = NewTempFilePath();
 	const auto recipe = RecipeFor(session->snapshot.baseline, output);
 	const bool gamut_backend = output.hdr && !settings.Bypass && settings.GamutExpansion > 0;
@@ -723,29 +743,32 @@ void Session::Start(const Output& requested, const Settings& settings, bool rese
 	if (WaitForMultipleObjects(2, wait, FALSE, 5000) != WAIT_OBJECT_0)
 		throw std::runtime_error("Recovery helper did not become ready");
 	_impl = std::move(session);
-	_check_carry_over = false;
 	try
 	{
 		Update(output, settings);
+		// A second mode change may race this first update. Keep the previous
+		// ramp recipe until activation succeeds, so retrying cannot double it.
+		_check_carry_over = false;
+		_pending_carry.reset();
 	}
 	catch (...)
 	{
-		Stop();
+		Stop(true);
 		throw;
 	}
 }
 
-void Session::Update(const Output& output, const Settings& settings)
+void Session::Update(const Output& output, const Settings& settings, bool recovering_display, bool force_profile)
 {
 	if (!HasSameDisplayMode(output))
-		throw std::runtime_error("Display mode changed; re-enable after checking the new configuration");
+		throw Error(Failure::Temporary, "Display mode changed; re-enable after checking the new configuration");
 	if (WaitForSingleObject(_impl->child.handle, 0) != WAIT_TIMEOUT)
 		throw std::runtime_error("Recovery helper stopped; disabling corrections");
 	if (settings.Bypass || settings.GamutExpansion == 0) _impl->gamut_issue.clear();
 	const bool gamut_backend = output.hdr && !settings.Bypass && settings.GamutExpansion > 0 && _impl->gamut_issue.empty();
 	if (gamut_backend != (_impl->view->shared->mhc_backend != 0))
 	{
-		const int stopped = Stop();
+		const int stopped = Stop(true);
 		if (stopped != 0 && stopped != 10 && stopped != 11)
 			throw std::runtime_error("Previous display colors could not be restored");
 		Start(output, settings);
@@ -753,47 +776,49 @@ void Session::Update(const Output& output, const Settings& settings)
 	}
 	const auto current_output = FindOutputForSnapshot(_impl->snapshot);
 	if (current_output.name.empty() || !current_output.supported)
-		throw std::runtime_error("Display configuration changed or is unsupported");
+		throw Error(Failure::Temporary, "Display configuration changed or is unsupported");
 	DC dc(current_output.name);
 	Ramp current {};
 	if (!dc.handle || !GetDeviceGammaRamp(dc.handle, &current))
-		throw std::runtime_error("Cannot read active calibration");
+		throw Error(Failure::Temporary, "Cannot read active calibration");
 	auto* shared = _impl->view->shared;
 	if (gamut_backend)
 	{
 		const Ramp next = BuildGammaRamp(_impl->baseline, current_output, settings);
-		if (_impl->gamut_strength == settings.GamutExpansion && next == shared->last) return;
+		if (_impl->gamut_strength == settings.GamutExpansion && next == shared->last)
+		{
+			if (recovering_display)
+			{
+				auto& recovery = *reinterpret_cast<mhc::Recovery*>(reinterpret_cast<unsigned char*>(shared) + sizeof(Shared));
+				const bool force = force_profile && GetTickCount64() - _impl->profile_write >= 300;
+				if (mhc::Reapply(recovery, force)) _impl->profile_write = GetTickCount64();
+			}
+			return;
+		}
 		auto& recovery = *reinterpret_cast<mhc::Recovery*>(reinterpret_cast<unsigned char*>(shared) + sizeof(Shared));
 		shared->candidate = next;
 		InterlockedExchange(&shared->pending, 1);
 		mhc::Apply(recovery, _impl->gamut_profile, settings.GamutExpansion, next);
+		_impl->profile_write = GetTickCount64();
 		shared->last = next;
 		_impl->gamut_strength = settings.GamutExpansion;
 		InterlockedExchange(&shared->applied, 1);
 		InterlockedExchange(&shared->pending, 0);
 		return;
 	}
-	const bool applied = InterlockedCompareExchange(&shared->applied, 0, 0) != 0;
-	if (!IsRampOurs(current, _impl->snapshot.baseline, shared->last, shared->candidate, applied, false))
-		throw std::runtime_error("Another calibration changed the ramp; its adjustment will be preserved");
 	const Ramp next = BuildGammaRamp(_impl->baseline, current_output, settings);
-	if (MaxRampDifference(current, next) == 0)
-		return;
-	shared->candidate = next;
-	MemoryBarrier();
-	InterlockedExchange(&shared->pending, 1);
-	const bool accepted = SetDeviceGammaRamp(dc.handle, &shared->candidate) != FALSE;
-	// Some drivers report failure despite retaining the ramp. The verified
-	// readback, rather than that return value alone, decides whether it worked.
-	if (!GetDeviceGammaRamp(dc.handle, &current))
-		throw std::runtime_error("Cannot verify the requested correction");
-	if (MaxRampDifference(current, next) > 2)
-		throw std::runtime_error(accepted ? "Driver did not retain the requested correction"
-		                                  : "Driver rejected the correction");
-	shared->last = next;
-	MemoryBarrier();
-	InterlockedExchange(&shared->applied, 1);
-	InterlockedExchange(&shared->pending, 0);
+	const auto result = WriteRamp({ shared->applied, shared->pending, shared->last, shared->candidate }, current,
+		_impl->snapshot.baseline, next, recovering_display,
+		[&](Ramp& ramp) { return GetDeviceGammaRamp(dc.handle, &ramp) != FALSE; },
+		[&](Ramp& ramp) { return SetDeviceGammaRamp(dc.handle, &ramp) != FALSE; });
+	if (result.code == WriteCode::ExternalChange)
+		throw Error(Failure::ExternalChange, "Another calibration changed the ramp; its adjustment will be preserved");
+	if (result.code == WriteCode::Temporary)
+		throw Error(Failure::Temporary, "Cannot verify the requested correction");
+	if (result.code == WriteCode::Rejected)
+		throw Error(Failure::Rejected, result.driver_accepted ? "Driver did not retain the requested correction"
+		                                                   : "Driver rejected the correction");
+	if (result.code == WriteCode::Unchanged) return;
 	if (!diagnostics_enabled)
 		return;
 	std::ofstream log(_impl->file + L".session.txt", std::ios::app);
@@ -804,21 +829,30 @@ void Session::Update(const Output& output, const Settings& settings)
 		<< " readback_max_error=" << MaxRampDifference(current, next) << '\n';
 }
 
-int Session::Stop()
+int Session::Stop(bool retain_modes)
 {
 	if (!_impl)
+	{
+		if (!retain_modes) _modes.Clear();
 		return 0;
+	}
 	const int code = _impl->Finish();
 	if ((code == 0 || code == 10) && !diagnostics_enabled)
 		RemoveSessionLogs(_impl->file);
-	if (code == 11 && _impl->view && _impl->view->shared && !_impl->view->shared->mhc_backend && _impl->view->shared->applied &&
-	    MaxRampDifference(_impl->view->shared->last, _impl->snapshot.baseline) > 2)
+	if ((code == 11 || RetryableRestoration(code)) && _impl->view && _impl->view->shared &&
+	    (_impl->view->shared->applied || _impl->view->shared->pending) &&
+	    (_impl->view->shared->mhc_backend || _impl->view->shared->pending ||
+	     MaxRampDifference(_impl->view->shared->last, _impl->snapshot.baseline) > 2))
 	{
+		_modes.Remember(_impl->output.identity, _impl->baseline, _impl->snapshot.baseline);
 		_previous_correction = _impl->view->shared->last;
 		_previous_baseline = _impl->baseline;
 		_previous_output = _impl->output;
+		_pending_carry = _impl->view->shared->pending ? std::make_unique<Ramp>(_impl->view->shared->candidate) : nullptr;
 		_check_carry_over = true;
 	}
+	else if ((code == 0 && !retain_modes) || code == 10)
+		_modes.Clear();
 	if (!_impl->running)
 		_impl.reset();
 	return code;

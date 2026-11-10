@@ -595,7 +595,7 @@ static void ShowStatusText(const std::wstring& status_text)
 		hotkey_registered ? L"Bypass: " + HotkeyName(active_shortcut) : std::wstring(L"Bypass shortcut");
 	SetTextIfChanged(shortcut_label, shortcut_text.c_str());
 	SetTextIfChanged(status_label, status_text.c_str());
-	graph_status_visible = status_error || hdr_pending || display_retry_pending;
+	graph_status_visible = status_error || hdr_pending || display_retry_pending || display_waiting;
 	SetControlVisible(info_button, !graph_status_visible);
 	SetTextIfChanged(info_button, status_text.c_str());
 	// Expose the painted status as the keyboard-focusable graph's accessible name.

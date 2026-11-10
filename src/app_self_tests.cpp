@@ -1338,6 +1338,18 @@ static int TestPowerAndDisplayRetries()
 	ToggleCorrections();
 	if (corrections_requested)
 		return 195;
+	// Deliver suspend/resume notifications to this hidden fixture only; this
+	// does not suspend the PC or touch any display output.
+	corrections_requested = true;
+	display_settling.Start();
+	fullscreen_watch.Start();
+	SendMessageW(main_window, WM_POWERBROADCAST, PBT_APMSUSPEND, 0);
+	if (!power_suspended || !resume_after_wake || !corrections_requested ||
+		display_settling.IsActive() || fullscreen_watch.IsActive()) return 301;
+	SendMessageW(main_window, WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0);
+	if (power_suspended || !corrections_requested || !display_settling.IsActive()) return 302;
+	DisableLiveCorrections();
+	if (corrections_requested || resume_after_wake || display_settling.IsActive()) return 303;
 	// Display settling retries keep master power on, stop at a fixed limit,
 	// and cancel cleanly when the user turns master power off.
 	corrections_requested = true;
@@ -1346,13 +1358,14 @@ static int TestPowerAndDisplayRetries()
 	for (int i = 0; i < 10; ++i)
 		if (!WaitForDisplay() || !corrections_requested)
 			return 208;
-	if (WaitForDisplay() || display_attempts != 11)
+	if (!WaitForDisplay() || display_attempts != 11 || !display_waiting || display_retry_pending ||
+		display_settling.IsActive() || !corrections_requested)
 		return 209;
 	DisableLiveCorrections(true);
 	if (!corrections_requested || !mode_reset_pending)
 		return 210;
 	DisableLiveCorrections();
-	if (corrections_requested || display_retry_pending || mode_reset_pending || display_attempts)
+	if (corrections_requested || display_retry_pending || mode_reset_pending || display_attempts || display_waiting)
 		return 211;
 	return 0;
 }

@@ -1,5 +1,6 @@
 #include "mhc_backend.h"
 #include "gamut_math.h"
+#include "live_lut.h"
 #include <icm.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
@@ -129,6 +130,7 @@ void Install(Api& api, const Recovery& state, const Prepared& data, int slot,
 
 Prepared Prepare(const std::wstring& display, Recovery& state)
 {
+	state.current_slot = -1;
 	Api api;
 	UINT32 path_count = 0, mode_count = 0;
 	if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &path_count, &mode_count))
@@ -240,9 +242,37 @@ static void ApplyWithApi(Api& api, Recovery& state, const Prepared& data, int st
 	if (current.empty() || !Owned(state, current)) Install(api, state, data, 2, gamut::IDENTITY, ramp);
 	const double maximum = gamut::MaximumWireStrength(gamut::SRGB, gamut::DISPLAY_P3, gamut::BT2020);
 	Install(api, state, data, slot, gamut::ExpansionXyz(gamut::SRGB, gamut::DISPLAY_P3, strength / 100.0 * maximum), ramp);
+	InterlockedExchange(&state.current_slot, slot);
 	SelectProfile(api, state, state.names[slot]);
 	InterlockedExchange(&state.activated, 1);
 	if (!api.use_user(state.driver, CLASS_MONITOR, TRUE)) throw std::runtime_error("Cannot activate the gamut color profile");
+}
+
+static bool ReapplyWithApi(Api& api, Recovery& state, bool force = false)
+{
+	const LONG slot = InterlockedCompareExchange(&state.current_slot, 0, 0);
+	if (!state.prepared || slot < 0 || slot > 1)
+		throw std::runtime_error("Gamut expansion has no active profile to recover");
+	const auto current = DefaultProfile(api, state, 1, CPST_EXTENDED_DISPLAY_COLOR_MODE);
+	WCS_PROFILE_MANAGEMENT_SCOPE scope {};
+	Check(api.scope(state.adapter, state.source, &scope));
+	if ((!current.empty() && !Owned(state, current)) ||
+		(scope != WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER &&
+		 !DefaultProfile(api, state, scope, CPST_EXTENDED_DISPLAY_COLOR_MODE).empty()))
+		throw live::Error(live::Failure::ExternalChange, "Another app changed the display color profile; its settings have been kept");
+	if (!force && scope == WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER && current == state.names[slot]) return false;
+	SelectProfile(api, state, state.names[slot]);
+	if (scope != WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER && !api.use_user(state.driver, CLASS_MONITOR, TRUE))
+		throw std::runtime_error("Cannot reactivate the gamut color profile");
+	return true;
+}
+
+bool Reapply(Recovery& state, bool force)
+{
+	if (!SourceStillMatches(state))
+		throw live::Error(live::Failure::Temporary, "The display configuration changed; gamut expansion has paused");
+	Api api;
+	return ReapplyWithApi(api, state, force);
 }
 
 static bool RestoreWithApi(Api& api, Recovery& state)
@@ -327,7 +357,7 @@ int SelfTest()
 		std::wstring current;
 		std::set<std::wstring> installed;
 		bool user_scope = false, fail_select = false;
-		unsigned writes = 0;
+		unsigned writes = 0, selections = 0;
 	};
 	static thread_local Fake* fake = nullptr;
 	Fake context;
@@ -352,6 +382,7 @@ int SelfTest()
 	{
 		if (fake->fail_select) return E_FAIL;
 		if (!fake->installed.count(name) && std::wstring(name) != L"Previous.icc") return E_FAIL;
+		++fake->selections;
 		fake->current = name;
 		return S_OK;
 	};
@@ -403,6 +434,26 @@ int SelfTest()
 			if (!context.user_scope || context.current != state.names[0]) return 1;
 			ApplyWithApi(api, state, data, 100, ramp);
 			if (context.current != state.names[1]) return 2;
+			if (scenario == 0)
+			{
+				const auto writes = context.writes;
+				const auto selections = context.selections;
+				if (ReapplyWithApi(api, state) || context.selections != selections) return 12;
+				if (!ReapplyWithApi(api, state, true) || context.selections != selections + 1 || context.writes != writes) return 13;
+				context.current.clear();
+				ReapplyWithApi(api, state);
+				if (context.current != state.names[1] || context.writes != writes) return 9;
+				context.current.clear();
+				context.user_scope = false;
+				ReapplyWithApi(api, state);
+				if (!context.user_scope || context.current != state.names[1] || context.writes != writes) return 10;
+				context.current = L"OtherApp.icc";
+				bool preserved = false;
+				try { ReapplyWithApi(api, state); }
+				catch (const live::Error& error) { preserved = error.reason == live::Failure::ExternalChange; }
+				if (!preserved || context.current != L"OtherApp.icc") return 11;
+				context.current = state.names[1];
+			}
 			if (scenario == 1) context.current = L"OtherApp.icc";
 			if (scenario == 2)
 			{

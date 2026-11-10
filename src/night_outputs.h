@@ -63,7 +63,7 @@ public:
 		return result;
 	}
 	void Update(const std::vector<live::Output>& outputs, const live::Output& primary, const Settings& config,
-	            double level)
+	            double level, bool recovering_display = false)
 	{
 		for (auto& slot : _slots)
 			slot.keep = false;
@@ -92,8 +92,8 @@ public:
 			settings.Bypass = true;
 			if (at->session->IsActive())
 			{
-				if (at->last_level != level)
-					at->session->Update(output, settings);
+				if (at->last_level != level || recovering_display)
+					at->session->Update(output, settings, recovering_display);
 			}
 			else
 				at->session->Start(output, settings);

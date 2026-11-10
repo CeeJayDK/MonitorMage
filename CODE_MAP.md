@@ -16,6 +16,8 @@ Line numbers are left out on purpose because they go out of date. Search for the
 - `screenshot.cpp` compiles the existing output curves for a saved picture,
   makes the SDR sharing copy and runs the temporary worker. Captured compositor
   matrix effects are retained rather than multiplied into the image twice.
+- `screenshot_sound.cpp` plays the installed Windows shutter sound after capture.
+  Its audio library is loaded only when the enabled sound is first needed.
 - `screenshot_png.cpp` writes 16-bit BT.2020/PQ HDR PNGs with color metadata.
   SDR PNGs use fpng. See `THIRD_PARTY_NOTICES.txt` for the vendored writers.
 - `tests/screenshot_tests.cpp` checks image transforms, PNG pixel round trips,
@@ -25,6 +27,26 @@ Line numbers are left out on purpose because they go out of date. Search for the
 Capture devices, frame pools and image buffers exist only during a screenshot.
 The screenshot option to include corrections covers HDR gamma and Night light;
 it does not embed a physical monitor's calibration or its own picture settings.
+
+## Automatic display recovery
+
+- `display_recovery.h` matches physical displays across clone, HDR and source-name
+  changes, and provides finite settling windows. It never polls while idle.
+- `app_main_window.cpp` routes display, focus and power notifications. The delayed
+  fullscreen watch reads window rectangles before deciding whether display work
+  is needed. Own profile notifications do not restart color-write loops.
+- `app_corrections.cpp` retains master intent while waiting for a display, then
+  reconciles the current preset. Explicit power-off cancels pending recovery.
+- `live_lut.cpp` identifies resolution/refresh changes, remembers a few calibration
+  baselines across desktop/game modes, and owns the existing recovery guardian.
+- `ramp_writer.h` implements the native gamma writer's readback/ownership state
+  machine. Tests inject driver rejection, neutral resets and failed readbacks.
+- `mhc_backend.cpp` handles the experimental gamut profile. Recovery can check the
+  selected profile without writing it again, or reselect an owned installed
+  profile after a real fullscreen/wake event. It never replaces a foreign profile.
+- `tests/display_recovery_tests.cpp`, the live tests, MHC fake-API checks and hidden
+  window power tests run without changing real displays. `RECOVERY_TESTS.txt`
+  records the remaining hands-on checks.
 
 ## What the program does
 

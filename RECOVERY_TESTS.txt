@@ -1,0 +1,55 @@
+Automatic recovery - MonitorMage 0.118.0
+
+Ready for visual checks when you return
+
+The code and automated tests cover display changes, limited settling retries,
+keeping master power requested while a display is missing, preserving known
+calibration after a reset, and recovering after a rejected adjustment.
+No real HDR, display-layout or sleep changes were made while you were away.
+
+One behavior choice to confirm when you return:
+If the selected screen disappears completely, should creative effects move to
+another available screen? This build waits for the selected screen, rather
+than putting its corrections on an unrelated screen. You can select another
+screen yourself below the graph.
+
+Please try these with a noticeable saved look. A colorful picture is useful.
+You should not need to toggle master power or bypass to bring the look back.
+
+1. Windows HDR
+   Start on the LG with HDR on. Turn Windows HDR off using Windows or another
+   HDR switch, wait a few seconds, then turn it on again.
+   Did your look return automatically in both directions?
+   Did HDR gamma pause in SDR and return in HDR?
+
+2. Both screens and LG only
+   Use your usual Windows display controls to show the desktop on both screens,
+   then only on the LG, then on both again.
+   Did the selected display follow the LG and the shared display group?
+   Did colors recover without a power toggle?
+
+3. Sleep and wake
+   Put the PC to sleep normally, then wake it.
+   Did your look return automatically? Was anything left paused or applied twice?
+
+4. Broforce fullscreen
+   Start on the SDR monitor with a noticeable look and Saturation enabled.
+   Enter fullscreen with the lower resolution you used before, wait a few
+   seconds, switch out and back, then leave the game.
+   Did both the look and Saturation return without using the bypass shortcut?
+   Did the desktop colors and editor size return correctly afterward?
+
+Repeat the HDR and layout checks with Gamut expansion enabled if practical.
+It should pause in SDR/clone mode and return in the supported HDR setup.
+The gamut path is still experimental; a profile change may briefly flash.
+
+If something fails, please note:
+- Which check and which step failed?
+- Samsung, LG, or both? Was Windows HDR on?
+- Which effects/corrections were on, especially Gamut expansion?
+- Did it recover after a few seconds, on switching applications, or only after
+  manually toggling power/bypass?
+- What message or profile name did the editor show?
+
+You can answer just the checks you had time for. Ordinary Exit should still
+restore your previous colors. There is no need to force a crash for this list.

@@ -1,5 +1,5 @@
 MonitorMage - Read me
-Development build 0.117.0 - screenshot shutter sound and experimental gamut expansion
+Development build 0.118.0 - automatic display recovery
 
 MonitorMage changes the colors and brightness of your screen. It stays near
 the Windows clock so you can leave your chosen look on while using other apps.
@@ -198,3 +198,10 @@ This changes all content on that HDR display and pauses in SDR. It needs a
 compatible driver and display color profile outside clone mode. Other HDR
 calibration profiles are kept, so expansion may remain paused.
 Read GAMUT_EXPANSION.txt for the short guide and current limits.
+
+AUTOMATIC RECOVERY
+
+MonitorMage rechecks your look when displays change, after waking, and when
+a fullscreen program starts or ends. If a display is temporarily unavailable,
+it waits for it instead of turning master power off or moving the look to an
+unrelated display. See RECOVERY_TESTS.txt for the remaining visual checks.

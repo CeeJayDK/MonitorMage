@@ -17,6 +17,7 @@ struct Recovery
 	wchar_t names[3][128] {}, folder[MAX_PATH] {};
 	volatile LONG prepared = 0;
 	volatile LONG activated = 0;
+	volatile LONG current_slot = -1;
 };
 
 struct Prepared
@@ -27,6 +28,8 @@ struct Prepared
 
 Prepared Prepare(const std::wstring& display, Recovery& recovery);
 void Apply(Recovery&, const Prepared&, int strength, const live::Ramp& curves);
+// Re-select an owned profile after a display reset without rebuilding/installing it.
+bool Reapply(Recovery&, bool force = false);
 // Returns false if another application has taken ownership; never replaces it.
 bool Restore(Recovery&);
 int SelfTest();

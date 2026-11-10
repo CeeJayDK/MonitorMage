@@ -75,21 +75,18 @@ void RefreshSources()
 	if (night_display)
 		SendMessageW(night_display, CB_RESETCONTENT, 0, 0);
 	const auto old_index = SelectedSourceIndex();
-	const std::wstring previous = old_index >= 0 && static_cast<size_t>(old_index) < display_sources.size()
-	                                  ? display_sources[old_index].name
-	                                  : L"";
+	if (display_preference.identity.empty() && old_index >= 0 && static_cast<size_t>(old_index) < display_sources.size())
+		display_preference = display_sources[old_index];
 	display_sources = ActiveSources(true);
 	SendMessageW(source_choice, CB_RESETCONTENT, 0, 0);
-	int select = 0;
+	const int select = display_recovery::MatchOutput(display_sources, display_preference);
 	for (size_t i = 0; i < display_sources.size(); ++i)
 	{
 		SendMessageW(source_choice, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(display_sources[i].label.c_str()));
-		if ((live_session.IsActive() && display_sources[i].identity == live_output.identity) ||
-		    display_sources[i].name == previous)
-			select = static_cast<int>(i);
 	}
 	SelectSource(static_cast<int>(select));
-	hdr_state = display_sources.empty() ? hdr::State {} : hdr::ReadHdrState(display_sources[select].name);
+	if (display_preference.identity.empty() && select >= 0) display_preference = display_sources[select];
+	hdr_state = select < 0 ? hdr::State {} : hdr::ReadHdrState(display_sources[select].name);
 }
 
 bool IsLookBypassed()
@@ -209,7 +206,7 @@ static void SyncNightOutputs()
 			                     : source_index >= 0 && static_cast<size_t>(source_index) < display_sources.size()
 			                         ? display_sources[source_index]
 			                         : Source {};
-			night_outputs.Update(ActiveSources(), primary, night_config, night_level);
+			night_outputs.Update(ActiveSources(), primary, night_config, night_level, recovering_display);
 		}
 		night_message.clear();
 	}
@@ -241,20 +238,29 @@ int DisableLiveCorrections(bool retain_request)
 {
 	KillTimer(main_window, TIMER_APPLY);
 	if (!retain_request)
+	{
 		KillTimer(main_window, TIMER_NIGHT);
+		resume_after_wake = false;
+	}
 	const int night_stopped = night_outputs.Stop();
 	if (!render_only && (!retain_request || !IsColorMatrixNeeded()))
 		matrix_session.Stop();
-	const int primary_stopped = live_session.Stop();
+	const int primary_stopped = live_session.Stop(retain_request);
 	const int result = night_stopped ? night_stopped : primary_stopped;
 	live_error = result != 0 && result != 10 && result != 11;
-	if (!retain_request || (result != 0 && result != 10 && result != 11))
+	if (!retain_request || (result != 0 && result != 10 && result != 11 && !live::RetryableRestoration(result)))
 	{
 		corrections_requested = false;
 		profile_paused_identity.clear();
 		display_retry_pending = false;
 		mode_reset_pending = false;
 		display_attempts = 0;
+		display_waiting = false;
+		display_settling.Stop();
+		KillTimer(main_window, TIMER_DISPLAY);
+		fullscreen_watch.Stop();
+		KillTimer(main_window, TIMER_FULLSCREEN);
+		force_profile_refresh = false;
 	}
 	live_message =
 		result == 0    ? L"Off. Your previous display colors have been restored."
@@ -267,8 +273,23 @@ int DisableLiveCorrections(bool retain_request)
 
 bool WaitForDisplay()
 {
-	if (!corrections_requested || ++display_attempts > 10)
+	if (!corrections_requested)
 		return false;
+	if (++display_attempts > 10)
+	{
+		display_attempts = 11;
+		display_retry_pending = false;
+		display_waiting = corrections_requested;
+		display_settling.Stop();
+		KillTimer(main_window, TIMER_DISPLAY);
+		if (corrections_requested)
+		{
+			live_error = false;
+			live_message = L"Waiting for your display to be ready. Your adjustments will resume automatically.";
+		}
+		RefreshInterface();
+		return true;
+	}
 	display_retry_pending = true;
 	live_error = false;
 	live_message = L"Updating your adjustments after a display change...";
@@ -276,6 +297,16 @@ bool WaitForDisplay()
 		SetTimer(main_window, TIMER_DISPLAY, 500, nullptr);
 	RefreshInterface();
 	return true;
+}
+
+void ScheduleDisplayRecovery(unsigned delay, bool force_profile)
+{
+	display_attempts = 0;
+	display_waiting = false;
+	if (corrections_requested && !power_suspended && !hdr_pending) display_settling.Start();
+	else display_settling.Stop();
+	force_profile_refresh = force_profile_refresh || (display_settling.IsActive() && force_profile);
+	if (!render_only) SetTimer(main_window, TIMER_DISPLAY, delay, nullptr);
 }
 
 void ApplyLiveCorrections()
@@ -294,20 +325,21 @@ void ApplyLiveCorrections()
 	try
 	{
 		const auto current = ActiveSources();
+		const int selected = SelectedSourceIndex();
+		const bool selection_changed = selected >= 0 && static_cast<size_t>(selected) < display_sources.size() &&
+			display_sources[selected].identity != live_output.identity;
 		const auto at = std::find_if(current.begin(), current.end(),
 		                             [&](const Source& output) { return output.identity == live_output.identity; });
-		if (at == current.end())
+		if (at == current.end() || selection_changed || at->name != live_output.name)
 		{
-			const auto replacement =
-				std::find_if(current.begin(), current.end(),
-			                 [&](const Source& output) { return live::SameDisplays(output, live_output); });
-			if (replacement == current.end() || !replacement->supported)
+			const int replacement = display_recovery::MatchOutput(current, display_preference.identity.empty() ? live_output : display_preference);
+			if (replacement < 0 || !current[replacement].supported)
 			{
 				if (WaitForDisplay())
 					return;
 				throw std::runtime_error("The selected display did not become available after the mode change");
 			}
-			const auto next = *replacement;
+			const auto next = current[replacement];
 			if (++display_attempts > 10)
 				throw std::runtime_error("The display mode did not settle after repeated changes");
 			mode_reset_pending = next.hdr != live_output.hdr;
@@ -323,9 +355,10 @@ void ApplyLiveCorrections()
 			return;
 		}
 		live_output = *at;
-		live_session.Update(live_output, CurrentSettings());
+		live_session.Update(live_output, CurrentSettings(), recovering_display || display_waiting, force_profile_refresh);
 		live_error = false;
 		display_retry_pending = false;
+		display_waiting = false;
 		mode_reset_pending = false;
 		display_attempts = 0;
 		if (!LutProcessingActive() && live_session.GamutIssue().empty())
@@ -349,13 +382,25 @@ void ApplyLiveCorrections()
 	}
 	catch (const std::exception& error)
 	{
+		const auto failure = dynamic_cast<const live::Error*>(&error);
+		if (failure && failure->reason == live::Failure::Rejected)
+		{
+			// Keep the last accepted adjustment and the user's on/off request.
+			// A subsequent valid slider edit can succeed without a power toggle.
+			live_message = ui::messages::FriendlyError(error.what());
+			live_error = true;
+			RefreshInterface();
+			return;
+		}
 		// A second mode change can race the query/read/write sequence. Retry
 		// only transition failures, with a bounded, event-driven timer.
 		const auto latest = ActiveSources(true);
 		const bool mode_gone =
 			std::none_of(latest.begin(), latest.end(),
 		                 [&](const Source& output) { return output.identity == live_output.identity; });
-		if ((display_retry_pending || mode_gone) && WaitForDisplay())
+		if ((!failure || failure->reason != live::Failure::ExternalChange) &&
+			(display_retry_pending || mode_gone || recovering_display ||
+			 (failure && failure->reason == live::Failure::Temporary)) && WaitForDisplay())
 			return;
 		DisableLiveCorrections();
 		live_message = ui::messages::FriendlyError(error.what());
@@ -376,7 +421,10 @@ void EnableLiveCorrections()
 	{
 		const auto source_index = SelectedSourceIndex();
 		if (source_index < 0 || static_cast<size_t>(source_index) >= display_sources.size())
+		{
+			if (WaitForDisplay()) return;
 			throw std::runtime_error("Select an active display group");
+		}
 		if (active_test && WaitForSingleObject(active_test, 0) == WAIT_TIMEOUT)
 			throw std::runtime_error("Close the timed diagnostic before enabling live correction");
 		live_output = display_sources[source_index];
@@ -387,6 +435,7 @@ void EnableLiveCorrections()
 			display_retry_pending = false;
 			display_attempts = 0;
 			live_error = false;
+			display_waiting = false;
 			live_message = L"Ready. Turn on an effect or correction to change the picture.";
 			RefreshInterface();
 			return;
@@ -398,7 +447,16 @@ void EnableLiveCorrections()
 	}
 	catch (const std::exception& error)
 	{
-		if (display_retry_pending)
+		const auto failure = dynamic_cast<const live::Error*>(&error);
+		if (failure && failure->reason == live::Failure::Rejected)
+		{
+			live_message = ui::messages::FriendlyError(error.what());
+			live_error = true;
+			RefreshInterface();
+			return;
+		}
+		if ((!failure || failure->reason != live::Failure::ExternalChange) &&
+			(display_retry_pending || recovering_display || (failure && failure->reason == live::Failure::Temporary)))
 		{
 			DisableLiveCorrections(true);
 			if (WaitForDisplay())
@@ -428,7 +486,7 @@ void ReconcileLiveCorrections()
 {
 	SourceQueryBatch query_batch;
 	SyncColorMatrix();
-	if (power_suspended)
+	if (power_suspended || hdr_pending)
 	{
 		RefreshInterface();
 		return;

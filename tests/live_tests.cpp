@@ -16,11 +16,12 @@ void Check(bool condition, const char* message)
 struct NightProbe
 {
 	inline static int starts = 0, stops = 0;
+	inline static int recovery_checks = 0;
 	bool running = false;
 	live::Output output;
 	~NightProbe() { Stop(); }
 	bool IsActive() const { return running; }
-	bool HasSameDisplayMode(const live::Output& next) const { return running && output.identity == next.identity; }
+	bool HasSameDisplayMode(const live::Output& next) const { return running && output.identity == next.identity && output.name == next.name; }
 	void InheritCarryOver(const NightProbe&) {}
 	void Start(const live::Output& next, const live::Settings& settings)
 	{
@@ -31,9 +32,10 @@ struct NightProbe
 		running = true;
 		++starts;
 	}
-	void Update(const live::Output& next, const live::Settings&)
+	void Update(const live::Output& next, const live::Settings&, bool recovering = false)
 	{
 		Check(HasSameDisplayMode(next), "A changed mode needs a new capture");
+		if (recovering) ++recovery_checks;
 	}
 	int Stop()
 	{
@@ -89,9 +91,15 @@ void NightTests()
 	night::OutputSessions<NightProbe> sessions;
 	sessions.Update({ a, b }, a, config, .5);
 	Check(NightProbe::starts == 1, "Do not apply a second ramp to the selected display");
+	sessions.Update({ a, b }, a, config, .5, true);
+	Check(NightProbe::starts == 1 && NightProbe::recovery_checks == 1,
+		"Display recovery must recheck auxiliary Night light even when its warmth is unchanged");
 	b.identity = L"panel-B:1:1\n";
 	sessions.Update({ a, b }, a, config, .6);
 	Check(NightProbe::stops == 1 && NightProbe::starts == 2, "Mode transition must restore before recapturing");
+	b.name = L"Renumbered-B";
+	sessions.Update({ a, b }, a, config, .6, true);
+	Check(NightProbe::stops == 2 && NightProbe::starts == 3, "A renumbered source needs a new Night light session");
 	sessions.Release(b);
 	Check(!sessions.IsActive(), "Release auxiliary ramp before the editor takes ownership");
 	sessions.Update({ a, b }, b, config, .5);
@@ -295,6 +303,26 @@ int main()
 		Check(live::CompositionBaseline(calibrated_stale, same_sdr, &calibrated_stale, &baseline, &previous_sdr) ==
 		          baseline,
 		      "Same-mode recovery must preserve non-neutral calibration");
+		auto resized_sdr = same_sdr;
+		resized_sdr.identity = L"LG-device:8:0/1280x720/60-1/1\n";
+		Check(live::CompositionBaseline(identity, resized_sdr, &calibrated_stale, &baseline, &previous_sdr) == baseline,
+			"A neutral reset during resolution changes must preserve the known same-mode calibration");
+		Check(live::CompositionBaseline(identity, hdr, &calibrated_stale, &baseline, &previous_sdr) == identity,
+			"A neutral reset across SDR/HDR must not carry a nonneutral SDR calibration into HDR");
+		Check(live::SameDisplays(resized_sdr, previous_sdr), "Resolution identity must preserve physical matching");
+		live::ModeCalibrations modes;
+		modes.Remember(previous_sdr.identity, baseline, baseline);
+		modes.Remember(resized_sdr.identity, calibrated_stale, calibrated_stale);
+		Check(modes.Find(previous_sdr.identity) && modes.Find(previous_sdr.identity)->composition == baseline &&
+			modes.Find(resized_sdr.identity)->restore == calibrated_stale,
+			"Returning to the desktop must find its own calibration rather than the game's gamma");
+		modes.Remember(previous_sdr.identity, identity, baseline);
+		Check(modes.Find(previous_sdr.identity)->composition == identity && modes.Find(previous_sdr.identity)->restore == baseline,
+			"Composition and original restoration ramps must remain distinct");
+		for (int i = 0; i < 4; ++i) modes.Remember(L"Other-mode-" + std::to_wstring(i), identity, identity);
+		Check(!modes.Find(previous_sdr.identity), "Old mode storage must have a fixed limit");
+		modes.Clear();
+		Check(!modes.Find(L"Other-mode-3"), "Normal shutdown or an external calibration must discard remembered modes");
 		auto unrelated = hdr;
 		unrelated.identity = L"Samsung-device:0:0\n";
 		Check(live::CompositionBaseline(stale, unrelated, &stale, &identity, &previous_sdr) == stale,
