@@ -156,11 +156,11 @@ void CreateEditorIfNeeded()
 	autosave_control = CreateChildControl(L"BUTTON", L"Autosave", WS_TABSTOP | BS_AUTOCHECKBOX, ID_AUTOSAVE);
 	revert_preset_button = CreateChildControl(L"BUTTON", L"Revert edits", WS_TABSTOP | BS_PUSHBUTTON, ID_REVERT_PRESET);
 	active_look_label = CreateChildControl(L"STATIC", L"", SS_ENDELLIPSIS | SS_NOPREFIX, ID_ACTIVE_LOOK);
-	corrections_heading = CreateChildControl(L"STATIC", L"Corrections", SS_CENTERIMAGE, 0);
-	effects_label = CreateChildControl(L"STATIC", L"Effects", SS_CENTERIMAGE, 0);
+	corrections_heading = CreateChildControl(L"STATIC", L"Corrections", SS_NOTIFY | WS_TABSTOP, 0);
+	effects_label = CreateChildControl(L"STATIC", L"Effects", SS_NOTIFY | WS_TABSTOP, 0);
 	effect_list = CreateChildControl(L"LISTBOX", L"",
 	                                 WS_TABSTOP | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS |
-	                                     LBS_NOINTEGRALHEIGHT | WS_VSCROLL,
+	                                     LBS_NOINTEGRALHEIGHT,
 	                                 ID_EFFECT_LIST);
 	effects::Attach(effect_list, ToggleEffect, MoveCreative);
 	correction_list = CreateChildControl(
@@ -172,6 +172,8 @@ void CreateEditorIfNeeded()
 	                       WS_TABSTOP | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT,
 	                       ID_WINDOWS_CORRECTION_LAYERS);
 	effects::Attach(windows_effect_list, ToggleEffect, [](int, int) {});
+	effects::AttachHeading(corrections_heading, windows_effect_list, corrections_expanded, LayoutEditorControls);
+	effects::AttachHeading(effects_label, effect_list, effects_expanded, LayoutEditorControls);
 	order_hint = CreateChildControl(L"STATIC", L"Drag / Alt+arrows reorder", SS_OWNERDRAW, ID_ORDER_HINT);
 	effect_title = CreateChildControl(L"STATIC", L"", 0, 0);
 	effect_description = CreateChildControl(L"STATIC", L"", 0, 0);

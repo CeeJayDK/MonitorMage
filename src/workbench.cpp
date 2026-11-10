@@ -161,6 +161,8 @@ static std::optional<StartupOptions> ReadStartupOptions(int argument_count, LPWS
 	const bool render =
 		(arguments && argument_count == 3 &&
 	     (std::wstring(arguments[1]) == L"--render-small" || std::wstring(arguments[1]) == L"--render-small-profiles" ||
+	      std::wstring(arguments[1]) == L"--render-sidebar" ||
+	      std::wstring(arguments[1]) == L"--render-sidebar-collapsed" ||
 	      std::wstring(arguments[1]) == L"--render-mixer" || std::wstring(arguments[1]) == L"--render-gamut")) ||
 		arguments && argument_count == 3 &&
 			(std::wstring(arguments[1]) == L"--render-saturation" ||
@@ -637,6 +639,18 @@ static HWND PrepareRenderScene(const StartupOptions& options)
 		target = PreviewScreenshotSettings();
 		if (!target)
 			return nullptr;
+	}
+	if (options.render_mode == L"--render-sidebar")
+	{
+		// Deliberately narrow the viewport to exercise future overflow.
+		RECT viewport { 0, ScaleForDpi(180), ScaleForDpi(SIDEBAR_WIDTH), ScaleForDpi(180 + 6 * effects::ROW_HEIGHT + 24) };
+		effects::Layout(effect_list, viewport);
+		SendMessageW(effect_list, LB_SETTOPINDEX, 2, 0);
+	}
+	if (options.render_mode == L"--render-sidebar-collapsed")
+	{
+		corrections_expanded = false;
+		LayoutEditorControls();
 	}
 	if (options.render_mode == L"--render-small")
 	{

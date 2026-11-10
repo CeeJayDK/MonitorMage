@@ -30,6 +30,9 @@ enum Id : int
 namespace effects
 {
 inline constexpr int ROW_HEIGHT = 36;
+// The viewport uses parent-client pixels, including room for overflow arrows.
+void Layout(HWND list, const RECT& viewport, bool visible = true);
+void AttachHeading(HWND heading, HWND list, bool& expanded, std::function<void()> changed);
 void Attach(HWND list, std::function<void(int)> toggle, std::function<void(int, int)> move);
 inline constexpr const wchar_t* EFFECT_NAMES[] { L"Contrast curves", L"HDR gamma",       L"Color balance",
 	                                             L"Midtone gamma",   L"Levels",          L"Shadows / highlights",

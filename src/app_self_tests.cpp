@@ -811,7 +811,7 @@ static int RunTabUiTest()
 			}
 		}
 		const auto order = TabStopControls();
-		if (order.empty() || order.front() != correction_list || order.back() != monitor_profile ||
+		if (order.empty() || order.front() != corrections_heading || order.back() != monitor_profile ||
 		    NextTabStop(effect_list, false) != preset_choice || NextTabStop(preset_choice, false) != autosave_control ||
 		    NextTabStop(autosave_control, false) != save_preset_button ||
 		    NextTabStop(save_preset_button, false) != save_as_button)
@@ -1650,6 +1650,64 @@ static int TestHdrControls()
 	return 0;
 }
 
+// Exercise overflow with a smaller sidebar viewport, independently of the
+// current number of shipped effects. These tests never touch display colors.
+static int TestSidebarNavigation()
+{
+	RECT original {};
+	GetWindowRect(effect_list, &original);
+	MapWindowPoints(nullptr, main_window, reinterpret_cast<POINT*>(&original), 2);
+	RECT small = original;
+	small.bottom = small.top + ScaleForDpi(4 * effects::ROW_HEIGHT + 24);
+	effects::Layout(effect_list, small);
+	int result = 0;
+	if (GetWindowLongPtrW(effect_list, GWL_STYLE) & (WS_VSCROLL | WS_HSCROLL))
+		result = 270;
+	SendMessageW(effect_list, LB_SETTOPINDEX, 0, 0);
+	SendMessageW(effect_list, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
+	if (SendMessageW(effect_list, LB_GETTOPINDEX, 0, 0) <= 0)
+		result = 271;
+	RECT list_bounds {};
+	GetWindowRect(effect_list, &list_bounds);
+	HWND down = nullptr;
+	for (HWND child = GetWindow(main_window, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+	{
+		RECT bounds {};
+		GetWindowRect(child, &bounds);
+		if ((GetWindowLongPtrW(child, GWL_STYLE) & WS_VISIBLE) && bounds.left == list_bounds.left &&
+		    bounds.top == list_bounds.bottom && !wcscmp(ui::HelpTextForRegion(child), L"Scroll down"))
+			down = child;
+	}
+	const auto top = SendMessageW(effect_list, LB_GETTOPINDEX, 0, 0);
+	SendMessageW(down, WM_LBUTTONDOWN, MK_LBUTTON, 0);
+	if (!down || SendMessageW(effect_list, LB_GETTOPINDEX, 0, 0) != top + 1)
+		result = 277;
+	const int count = static_cast<int>(SendMessageW(effect_list, LB_GETCOUNT, 0, 0));
+	SendMessageW(effect_list, LB_SETCURSEL, count - 1, 0);
+	RECT last {}, client {};
+	SendMessageW(effect_list, LB_GETITEMRECT, count - 1, reinterpret_cast<LPARAM>(&last));
+	GetClientRect(effect_list, &client);
+	if (last.top < 0 || last.bottom > client.bottom)
+		result = 272;
+	// A heading click and the keyboard must both fold/unfold its group.
+	SendMessageW(effects_label, WM_LBUTTONUP, 0, 0);
+	if (effects_expanded || (GetWindowLongPtrW(effect_list, GWL_STYLE) & WS_VISIBLE))
+		result = 273;
+	SendMessageW(effects_label, WM_KEYDOWN, VK_SPACE, 0);
+	if (!effects_expanded || !(GetWindowLongPtrW(effect_list, GWL_STYLE) & WS_VISIBLE))
+		result = 274;
+	SendMessageW(corrections_heading, WM_KEYDOWN, VK_RETURN, 0);
+	if (corrections_expanded || (GetWindowLongPtrW(correction_list, GWL_STYLE) & WS_VISIBLE) ||
+	    (GetWindowLongPtrW(windows_effect_list, GWL_STYLE) & WS_VISIBLE))
+		result = 275;
+	const auto stops = TabStopControls();
+	if (std::find(stops.begin(), stops.end(), correction_list) != stops.end())
+		result = 276;
+	SendMessageW(corrections_heading, WM_KEYDOWN, VK_RETURN, 0);
+	LayoutEditorControls();
+	return result;
+}
+
 static int TestMonitorAndSidebarLayout()
 {
 	RECT preview {}, text {};
@@ -1701,7 +1759,7 @@ static int TestMonitorAndSidebarLayout()
 	    display.right > preview.left + (preview.right - preview.left) / 2 - ScaleForDpi(57))
 		return 175;
 	if (GetParent(status_label) != curve_canvas || preview.right - preview.left != ScaleForDpi(558) ||
-	    preview.bottom - preview.top != ScaleForDpi(268) || text.left <= preview.left || text.right >= preview.right ||
+	    preview.bottom - preview.top != ScaleForDpi(CLIENT_HEIGHT - 284) || text.left <= preview.left || text.right >= preview.right ||
 	    text.top <= preview.top || text.bottom >= preview.bottom)
 		return 97;
 	if ((GetWindowLongPtrW(active_look_label, GWL_STYLE) & WS_VISIBLE) ||
@@ -2104,7 +2162,8 @@ int RunSurfaceUiTest()
 	if (!PartialGraphMatchesFull())
 		return 260;
 	using Check = int (*)();
-	const Check checks[] { TestHelpTexts,
+	const Check checks[] { TestSidebarNavigation,
+		                   TestHelpTexts,
 		                   TestWindowsEffectsAndNightLight,
 		                   TestMatrixEffects,
 		                   TestProfileEditorHelpTexts,

@@ -49,10 +49,10 @@ namespace app
 {
 // ---- Constants, types and program state ----
 
-constexpr int SIDEBAR_WIDTH = 208; // Keep long effect names readable beside the scrollbar.
+constexpr int SIDEBAR_WIDTH = 208; // Keep the longest effect names readable.
 constexpr int PANE_OFFSET = SIDEBAR_WIDTH - 186;
 constexpr int CLIENT_WIDTH = 768 + PANE_OFFSET;
-constexpr int CLIENT_HEIGHT = 552;
+constexpr int CLIENT_HEIGHT = 576;
 constexpr UINT MESSAGE_TRAY = WM_APP + 1;
 constexpr UINT MESSAGE_FOREGROUND = WM_APP + 2;
 constexpr int ID_EFFECT_LIST = 101, ID_CONTRAST = 102, ID_PIVOT = 103, ID_WHITE = 104, ID_GAMMA = 105;
@@ -105,6 +105,7 @@ inline app_icons::Cache icon_cache;
 inline HWND main_window, effect_list, contrast_slider, pivot_slider, white_slider, gamma_choice, gamma_other,
 	curve_canvas;
 inline HWND correction_list, windows_effect_list, effects_label;
+inline bool corrections_expanded = true, effects_expanded = true;
 inline HWND selected_effect_toggle, saturation_report_button;
 inline HWND effect_title, effect_description, amount_label, pivot_label, white_label, gamma_label, status_label,
 	reset_button, export_button, corrections_heading;

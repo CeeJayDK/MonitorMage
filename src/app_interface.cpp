@@ -7,7 +7,7 @@ std::vector<HWND> TabStopControls()
 {
 	// Sidebar, then the right pane in reading order. The graph is an input
 	// only for curve editing, between the monitor's upper and lower buttons.
-	std::vector<HWND> order { correction_list, windows_effect_list, effect_list,
+	std::vector<HWND> order { corrections_heading, correction_list, windows_effect_list, effects_label, effect_list,
 		                      preset_choice,   autosave_control,    save_preset_button,
 		                      save_as_button,  export_button,       revert_preset_button };
 	if (settings_page)
@@ -179,7 +179,7 @@ static void LayoutEffectControls()
 	                                                           : 2;
 	const int bottom = first + (rows - 1) * 24 + 22;
 	const int graph_top = std::max(262, bottom + 8);
-	PlaceControl(curve_canvas, 198, graph_top, 558, 530 - graph_top);
+	PlaceControl(curve_canvas, 198, graph_top, 558, CLIENT_HEIGHT - 22 - graph_top);
 	LayoutMonitorControls();
 	InvalidateRect(curve_canvas, nullptr, FALSE);
 }
@@ -372,9 +372,12 @@ static void ShowControlsForCurrentPage()
 	SetControlVisible(curve_channel, selected_effect == effect::CustomCurves && !settings_page);
 	SetControlVisible(import_button, selected_effect == effect::Imported1dLut && !settings_page);
 	SetControlVisible(export_1d_button, selected_effect == effect::Imported1dLut && !settings_page);
-	for (HWND control :
-	     { effect_list, correction_list, windows_effect_list, corrections_heading, effects_label, order_hint })
+	for (HWND control : { corrections_heading, effects_label })
 		SetControlVisible(control, true);
+	SetControlVisible(correction_list, corrections_expanded);
+	SetControlVisible(windows_effect_list, corrections_expanded);
+	SetControlVisible(effect_list, effects_expanded);
+	SetControlVisible(order_hint, effects_expanded);
 	SetControlVisible(preset_label, false);
 	SetControlVisible(effect_title, !settings_page);
 	SetControlVisible(effect_description, !settings_page);
@@ -750,14 +753,27 @@ void LayoutEditorControls()
 	SendMessageW(saturation_report_button, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font), TRUE);
 	for (HWND control : { amount_value, pivot_value, white_value })
 		SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font), TRUE);
-	PlaceControl(corrections_heading, 13, 16, 160, 28);
-	PlaceControl(correction_list, 0, 48, SIDEBAR_WIDTH, 36);
-	PlaceControl(windows_effect_list, 0, 84, SIDEBAR_WIDTH, 72);
-	const int effect_rows = std::min(static_cast<int>(CreativeOrder().size()), 9),
-			  effect_height = effect_rows * effects::ROW_HEIGHT;
-	PlaceControl(effects_label, 13, 168, 160, 24);
-	PlaceControl(effect_list, 0, 196, SIDEBAR_WIDTH, effect_height);
-	PlaceControl(order_hint, 0, 196 + effect_height + 6, SIDEBAR_WIDTH, 18);
+	// Headings have equal space above and below the text. Collapsing a
+	// group gives its space to the remaining rows, rather than leaving a hole.
+	PlaceControl(corrections_heading, 0, 0, SIDEBAR_WIDTH, 36);
+	const auto place_list = [&](HWND list, int y, int height, bool visible)
+	{
+		const auto offset = ui::ViewportOffset(main_window);
+		RECT viewport { -offset.x, ScaleForDpi(y) - offset.y,
+		                ScaleForDpi(SIDEBAR_WIDTH) - offset.x, ScaleForDpi(y + height) - offset.y };
+		effects::Layout(list, viewport, visible);
+	};
+	place_list(correction_list, 36, 36, corrections_expanded);
+	const int personal_height = std::min(std::max(2, static_cast<int>(SendMessageW(windows_effect_list, LB_GETCOUNT, 0, 0))) *
+	                                     effects::ROW_HEIGHT, CLIENT_HEIGHT / 3 - 72);
+	place_list(windows_effect_list, 72, personal_height, corrections_expanded);
+	const int heading_top = corrections_expanded ? 72 + personal_height : 36;
+	PlaceControl(effects_label, 0, heading_top, SIDEBAR_WIDTH, 36);
+	const int list_top = heading_top + 36;
+	const int available = CLIENT_HEIGHT - list_top - 24;
+	const int effect_height = std::min(static_cast<int>(CreativeOrder().size()) * effects::ROW_HEIGHT, available);
+	place_list(effect_list, list_top, effect_height, effects_expanded);
+	PlaceControl(order_hint, 0, list_top + effect_height + 6, SIDEBAR_WIDTH, 18);
 	PlaceControl(test_note, 20, settings_page ? 480 : 500, 180, settings_page ? 82 : 62);
 	const auto width = [&](HWND control, int minimum = 64, int maximum = 240)
 	{

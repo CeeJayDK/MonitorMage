@@ -154,6 +154,13 @@ valid edit without toggling power.
 The automated checks pass, but actual HDR/SDR, clone/TV-only, sleep and game
 transitions still need visual testing. See [the short checklist](RECOVERY_TESTS.txt).
 
+## Effects sidebar (development build)
+
+Version 0.119.0 lets you fold Corrections and Effects by clicking their headings.
+Folding a list keeps its adjustments running. If the list has more rows than the space
+allows, use the small up/down bars or the mouse wheel. Arrow-key navigation also
+keeps the selected effect in view.
+
 ## Build from source
 
 See [BUILDING.md](BUILDING.md) for the build requirements and commands.

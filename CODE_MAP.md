@@ -291,7 +291,7 @@ User settings live in `MonitorMage.ini`, next to the program.
 | File | Job |
 |---|---|
 | `ui_theme.cpp` | Custom title bar and dark controls: `HandleThemeMessage`, `HandleCustomDraw` |
-| `effect_list.cpp` | The effect list, with its on/off toggles and drag to reorder |
+| `effect_list.cpp` | The effect list, with its on/off toggles, drag to reorder, collapsible headings and themed overflow arrows |
 | `tray_popup.cpp` | The themed tray menu |
 | `profile_editor.cpp` | The application profiles window |
 | `unsaved_dialog.cpp` | The "unsaved changes" dialog |
