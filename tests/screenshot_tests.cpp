@@ -77,6 +77,29 @@ int main(int argc, char** argv)
 			// Explicit opt-in read-only hardware probe; not part of CTest.
 			const auto outputs = live::ActiveOutputs();
 			Check(!outputs.empty(), "No display for capture probe");
+			if (argc == 3 && std::string(argv[1]) == "--worker-probe")
+			{
+				const HWND window = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+				Check(window != nullptr, "Capture probe window failed");
+				screenshot::Request request;
+				request.output = outputs.front();
+				request.settings.HdrFix = false;
+				request.folder = std::filesystem::absolute(std::filesystem::u8path(argv[2]));
+				screenshot::Worker worker;
+				Check(worker.Start(request, window, WM_APP + 1), "Capture worker did not start");
+				MSG message {};
+				while (GetMessageW(&message, nullptr, 0, 0) > 0)
+				{
+					if (message.hwnd == window && message.message == WM_APP + 1) break;
+					DispatchMessageW(&message);
+				}
+				const auto result = worker.Finish();
+				DestroyWindow(window);
+				if (!result.error.empty()) std::wcerr << result.error << L'\n';
+				Check(result.error.empty() && !result.file.empty(), "Capture worker did not save the screenshot");
+				std::cout << "Worker capture, shutter sound request and PNG saving completed\n";
+				return 0;
+			}
 			const auto image = screenshot::Capture(outputs.front().name, outputs.front().hdr);
 			std::cout << image.width << 'x' << image.height << ", HDR=" << image.hdr << '\n';
 			if (argc > 2)

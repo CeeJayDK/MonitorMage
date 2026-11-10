@@ -7,7 +7,12 @@ Save a picture with your look included
 3. Choose where to save your pictures. You can also change the shortcut here.
 4. Return to your game or picture and press Ctrl+Shift+Print Screen.
    You can also right-click the tray icon and choose Take screenshot.
-5. Look in the screenshot folder. A notification tells you when saving finishes.
+5. A shutter sound confirms capture. A notification tells you when saving finishes.
+   Look in the screenshot folder for the saved picture.
+
+Play capture sound is on by default. Uncheck it in Settings, then Screenshots,
+to capture silently. The sound uses Windows audio and does not confirm that
+the file has finished saving.
 
 By default, pictures include your creative look. HDR gamma and Night light are
 left out. Turn on Include HDR gamma and Night light if you want them included.

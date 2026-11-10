@@ -1,4 +1,5 @@
 #include "screenshot.h"
+#include "screenshot_sound.h"
 #include "gamut_math.h"
 #include "presets.h"
 #include "third_party/fpng/fpng.h"
@@ -218,6 +219,7 @@ bool Worker::Start(Request request, HWND notification_window, UINT message)
 			try
 			{
 				auto image = Capture(request.output.name, request.output.hdr);
+				if (request.capture_sound) PlayCaptureSound();
 				image = Process(std::move(image), request);
 				_result = Save(image, request);
 			}

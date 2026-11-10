@@ -66,6 +66,7 @@ bool PersistPresetChoices()
 	try
 	{
 		text += applications::Encode(profile_configuration, path);
+		text += app_settings::ReadIniSection(path, L"Screenshots");
 	}
 	catch (const std::exception& error)
 	{

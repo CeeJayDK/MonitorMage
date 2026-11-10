@@ -1,5 +1,5 @@
 MonitorMage - Read me
-Development build 0.116.0 - experimental gamut expansion
+Development build 0.117.0 - screenshot shutter sound and experimental gamut expansion
 
 MonitorMage changes the colors and brightness of your screen. It stays near
 the Windows clock so you can leave your chosen look on while using other apps.

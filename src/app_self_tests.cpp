@@ -98,6 +98,15 @@ bool PreparePresetUiTest()
 
 int RunPresetUiTest()
 {
+	// Editing presets must not reset independently saved screenshot preferences.
+	if (!WritePrivateProfileStringW(L"Screenshots", L"CaptureSound", L"0", test_settings_path.c_str()) ||
+		!WritePrivateProfileStringW(L"Screenshots", L"Folder", L"D:\\Pictures\\Shots", test_settings_path.c_str()) ||
+		!PersistPresetChoices() ||
+		GetPrivateProfileIntW(L"Screenshots", L"CaptureSound", 1, test_settings_path.c_str()) != 0)
+		return 70;
+	wchar_t screenshot_folder[128] {};
+	GetPrivateProfileStringW(L"Screenshots", L"Folder", L"", screenshot_folder, 128, test_settings_path.c_str());
+	if (std::wstring(screenshot_folder) != L"D:\\Pictures\\Shots") return 71;
 	// Drive our own hidden controls. render_only prevents every live LUT operation.
 	auto command = [&](int id, int notification = BN_CLICKED)
 	{

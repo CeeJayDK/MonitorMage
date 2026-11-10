@@ -15,6 +15,7 @@ struct Request
 	matrix_color::Matrix matrix = matrix_color::IdentityMatrix();
 	std::filesystem::path folder;
 	bool sdr_copy = true;
+	bool capture_sound = true;
 };
 
 struct Image

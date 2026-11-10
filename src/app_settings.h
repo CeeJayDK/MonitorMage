@@ -7,6 +7,27 @@
 
 namespace app_settings
 {
+// Preserve independently managed options when the main settings file is rebuilt.
+inline std::wstring ReadIniSection(const std::wstring& file, const wchar_t* name)
+{
+	std::vector<wchar_t> values(1024);
+	for (;;)
+	{
+		const DWORD count = GetPrivateProfileSectionW(name, values.data(), static_cast<DWORD>(values.size()), file.c_str());
+		if (count == values.size() - 2)
+		{
+			if (values.size() >= 32768) throw std::runtime_error("Settings section is too large");
+			values.resize(values.size() * 2);
+			continue;
+		}
+		if (!count) return {};
+		std::wstring text = L"\r\n[" + std::wstring(name) + L"]\r\n";
+		for (const auto* entry = values.data(); *entry; entry += wcslen(entry) + 1)
+			text += std::wstring(entry) + L"\r\n";
+		return text;
+	}
+}
+
 inline std::filesystem::path ExecutablePath()
 {
 	wchar_t path[32768] {};

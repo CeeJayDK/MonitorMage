@@ -28,11 +28,11 @@ if(MSVC)
 endif()
 add_executable(LutWorkbench WIN32 src/workbench.cpp src/app_state.cpp src/app_presets.cpp src/app_hotkey.cpp src/app_corrections.cpp src/app_profiles.cpp src/app_effects.cpp src/app_tray.cpp src/app_interface.cpp src/app_curve_view.cpp src/app_main_window.cpp src/app_self_tests.cpp src/live_lut.cpp src/presets.cpp src/application_profiles.cpp src/profile_editor.cpp src/programs.cpp src/ui_theme.cpp src/effect_list.cpp src/tray_popup.cpp src/lut1d.cpp src/unsaved_dialog.cpp src/hdr_control.cpp src/windows_controls.cpp src/matrix_preview.cpp src/matrix_effect.cpp src/workbench.rc)
 set_target_properties(LutWorkbench PROPERTIES OUTPUT_NAME MonitorMage)
-target_sources(LutWorkbench PRIVATE src/app_screenshots.cpp src/screenshot.cpp src/screenshot_capture.cpp
+target_sources(LutWorkbench PRIVATE src/app_screenshots.cpp src/screenshot.cpp src/screenshot_sound.cpp src/screenshot_capture.cpp
   src/screenshot_png.cpp src/screenshot_wgc.cpp third_party/fpng/fpng.cpp)
 target_include_directories(LutWorkbench PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(LutWorkbench PRIVATE d3d11 dxgi windowsapp)
-add_executable(MonitorMageScreenshotTests tests/screenshot_tests.cpp src/screenshot.cpp src/screenshot_capture.cpp
+add_executable(MonitorMageScreenshotTests tests/screenshot_tests.cpp src/screenshot.cpp src/screenshot_sound.cpp src/screenshot_capture.cpp
   src/screenshot_png.cpp src/screenshot_wgc.cpp src/live_lut.cpp src/presets.cpp src/lut1d.cpp third_party/fpng/fpng.cpp)
 target_compile_features(MonitorMageScreenshotTests PRIVATE cxx_std_17)
 target_include_directories(MonitorMageScreenshotTests PRIVATE src "${CMAKE_CURRENT_SOURCE_DIR}")
