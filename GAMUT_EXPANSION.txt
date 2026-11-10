@@ -1,0 +1,35 @@
+Gamut expansion (experimental) - MonitorMage 0.116.0
+
+Make colors richer on a wide-gamut HDR display.
+
+1. Turn Windows HDR on for the display you want to adjust.
+2. Choose that display below the graph.
+3. Scroll down the Effects list and click Gamut expansion.
+4. Turn the effect on and move Strength. Release the slider to apply it.
+5. Try 25% first. Use Bypass look or master power to compare.
+6. Save your look to keep the strength and on/off setting.
+
+0% leaves colors unchanged. 100% uses the strongest expansion currently
+allowed by this effect. Gray tones are intended to stay neutral.
+
+This first version needs a compatible graphics driver and an existing display
+color profile. It works in Windows HDR mode, outside clone mode, and pauses
+in SDR. If your current HDR calibration profile cannot be preserved, gamut
+expansion stays paused and the other color curves can still work.
+
+The effect changes all content on the selected display, including HDR video
+and games. Strong settings can push existing HDR colors beyond the available
+range. This is an optional richer look, not a color-accuracy correction.
+
+A brief flash can occur when Windows changes color profiles. While gamut
+expansion is active, curve and slider edits apply when you release the mouse.
+The previous display settings are restored when you turn the effect off,
+bypass it, turn master power off or close MonitorMage. The recovery helper
+also restores them if the program crashes.
+
+MonitorMage screenshots include active gamut expansion. The HDR PNG keeps
+the wider colors; the SDR sharing copy must fit a smaller color range.
+
+I have tested the experimental path on an NVIDIA GTX 1660 and LG OLED B2
+with Windows 10 HDR. More graphics cards, display changes and fullscreen
+games still need testing. Please report anything that behaves unexpectedly.

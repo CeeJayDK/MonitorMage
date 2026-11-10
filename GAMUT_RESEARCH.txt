@@ -122,3 +122,31 @@ Driver-reported primaries also changed under the derived MHC2 profile to match
 the baseline ICC colorant tags (approximately red .648/.330, green .323/.602).
 They differ from the original reported metadata. Resolve this ICC/metadata
 interaction before claiming a fully transparent zero-strength backend.
+
+2026-11-10 VISUAL CONFIRMATION AND INTEGRATION
+MPC-HC was closed before the decisive tests. A 90% desaturation matrix
+visibly made the test chart almost gray. Maximum safe P3 expansion then
+visibly enriched colors while its gray strip appeared unchanged. This proves
+a visible MHC matrix effect on this setup, not measured display accuracy.
+Identity-with-captured-gamma reduced transitions to brief flashes.
+
+0.116.0 adds an experimental Gamut expansion effect, disabled by default,
+with a 0-100% strength saved in version-8 looks. The live Session switches
+from legacy gamma to MHC matrix plus composed curves only when needed. Its
+existing guardian owns the additional profile recovery state. No extra idle
+worker or polling loop is introduced. HDR metadata is read from DXGI rather
+than hardcoded for the LG. Incompatible profiles and clone mode preserve the
+ordinary gamma path and report a paused expansion effect.
+
+Native API activation/readback is not a guarantee for every GPU. Original ICC
+colorant metadata differences, exclusive fullscreen, hotplug, and additional
+displays remain experimental validation items. Screenshots apply the XYZ
+expansion before the output curves, with HDR and bypass regression coverage.
+
+INTEGRATED NATIVE SESSION CHECKS
+The built 0.116.0 live backend was exercised on the current single LG HDR
+output at 25%, 75%, and 100%. Bypass switched back to the gamma backend and
+Stop restored the original ramp. A separate intentional parent ExitProcess
+then verified guardian-only recovery: original scope 0, original standard ICC,
+no Advanced Color default, identical before/after gamma bytes, and no owned
+MonitorMage-gamut ICC files left installed.

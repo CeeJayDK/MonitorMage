@@ -34,6 +34,8 @@ struct Data
 	int Saturation = 100;           // Percent; 0 grayscale, 100 unchanged, up to 300 boosted.
 	bool SaturationEnabled = false; // Old presets never enable a global matrix.
 	bool MonochromeEnabled = false;
+	bool GamutEnabled = false;
+	int GamutStrength = 0; // Percent of the safe sRGB-to-P3 expansion range.
 	std::array<int, 3> Monochrome { 21, 72, 7 }; // Relative RGB contributions; normalized when applied.
 	color::Adjustments Adjustments;
 };

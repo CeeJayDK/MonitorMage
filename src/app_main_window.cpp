@@ -527,7 +527,14 @@ static void OnSliderMoved(HWND hwnd, WPARAM w_param, LPARAM l_param)
 		OnPresetEdited(preset_role::Look);
 	RefreshInterface();
 	if (corrections_requested)
-		SetTimer(hwnd, TIMER_APPLY, 100, nullptr);
+	{
+		const auto& look = CurrentPreset(preset_role::Look).current;
+		// Profile installation is a handoff, not a per-frame operation.
+		if (slider_dragging && (look.GamutEnabled || live_session.IsGamutActive()))
+			KillTimer(hwnd, TIMER_APPLY);
+		else
+			SetTimer(hwnd, TIMER_APPLY, 100, nullptr);
+	}
 }
 
 // ---- One function for each button or list that needs more than a line or two ----
@@ -845,7 +852,9 @@ static void ResetSelectedEffect()
 		RefreshInterface();
 		return;
 	}
-	if (selected_effect == effect::ChannelMixer)
+	if (selected_effect == effect::GamutExpansion)
+		CurrentPreset(preset_role::Look).current.GamutStrength = 0;
+	else if (selected_effect == effect::ChannelMixer)
 		CurrentPreset(preset_role::Look).current.Monochrome = { 21, 72, 7 };
 	else if (selected_effect == effect::Saturation)
 		CurrentPreset(preset_role::Look).current.Saturation = 100;

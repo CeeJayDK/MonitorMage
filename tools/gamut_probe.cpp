@@ -184,13 +184,18 @@ int wmain(int argc, wchar_t** argv)
 			const double limit = gamut::MaximumWireStrength(gamut::SRGB, gamut::DISPLAY_P3, gamut::BT2020);
 			// The current LG report supplies these metadata values. They are
 			// retained for a controlled experiment, not claimed as measurements.
-			for (int stage = 0; stage < 2; ++stage)
+			const std::array<std::wstring, 4> names {
+				L"MonitorMage-Gamut-Identity", L"MonitorMage-Gamut-P3-50",
+				L"MonitorMage-Gamut-Desaturate-90", L"MonitorMage-Gamut-P3-100" };
+			for (int stage = 0; stage < 4; ++stage)
 			{
-				const auto matrix = gamut::ExpansionXyz(gamut::SRGB, gamut::DISPLAY_P3, stage * .5 * limit);
+				const double strength = stage == 3 ? limit : stage * 0.5 * limit;
+				const auto matrix = stage == 2
+					? gamut::DesaturationXyz(gamut::SRGB.white, 0.9)
+					: gamut::ExpansionXyz(gamut::SRGB, gamut::DISPLAY_P3, strength);
 				const auto bytes = mhc::Build(baseline, matrix, .01, 1499.0, 799.0, argc == 5 ? &curves : nullptr);
 				const std::wstring suffix = argc == 5 ? L"-WithGamma.icc" : L".icc";
-				const auto file = folder / ((stage == 0 ? std::wstring(L"MonitorMage-Gamut-Identity") :
-				                                            std::wstring(L"MonitorMage-Gamut-P3-50")) + suffix);
+				const auto file = folder / (names[stage] + suffix);
 				if (std::filesystem::exists(file))
 					throw std::runtime_error("An output profile already exists; choose a new folder");
 				std::ofstream output(file, std::ios::binary);

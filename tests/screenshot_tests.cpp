@@ -131,6 +131,17 @@ int main(int argc, char** argv)
 		for (size_t i = 0; i < image.pixels.size(); ++i)
 			for (size_t c = 0; c < 3; ++c)
 				Near(processed.pixels[i][c], image.pixels[i][c], .001);
+		request.settings.GamutExpansion = 100;
+		const auto expanded = screenshot::Process(image, request);
+		for (size_t i : { 0u, 1u, 2u, 4u })
+			for (size_t c = 0; c < 3; ++c)
+				Near(expanded.pixels[i][c], image.pixels[i][c], .002);
+		Check(expanded.pixels[5][0] > image.pixels[5][0], "HDR screenshot is missing gamut expansion");
+		request.settings.Bypass = true;
+		const auto bypassed = screenshot::Process(image, request);
+		Near(bypassed.pixels[5][0], image.pixels[5][0], .002);
+		request.settings.Bypass = false;
+		request.settings.GamutExpansion = 0;
 		const auto hdr = screenshot::EncodeHdr(image);
 		CheckPngChunks(hdr);
 		const auto hdr_pixels = Decode16(hdr, image.width, image.height);

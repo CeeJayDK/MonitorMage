@@ -232,7 +232,13 @@ static void ChangeCurvePoint(HWND hwnd, LPARAM point)
 	OnPresetEdited(preset_role::Look);
 	RefreshInterface();
 	if (corrections_requested)
-		SetTimer(main_window, TIMER_APPLY, 100, nullptr);
+	{
+		const auto& look = CurrentPreset(preset_role::Look).current;
+		if (slider_dragging && look.GamutEnabled && look.GamutStrength > 0)
+			KillTimer(main_window, TIMER_APPLY);
+		else
+			SetTimer(main_window, TIMER_APPLY, 100, nullptr);
+	}
 }
 
 static void DrawWebsiteLink(const DRAWITEMSTRUCT& item)
@@ -366,6 +372,7 @@ static void FinishCurveDrag(HWND hwnd)
 			ReleaseCapture();
 		OnPresetEdited(preset_role::Look);
 		RefreshInterface();
+		if (corrections_requested) SetTimer(main_window, TIMER_APPLY, 100, nullptr);
 	}
 }
 

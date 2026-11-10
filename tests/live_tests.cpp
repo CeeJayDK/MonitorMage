@@ -207,6 +207,15 @@ int main()
 		changed.HdrFix = true;
 		Check(state.IsProcessing(true, hdr_state, changed), "HDR transition must invalidate cache");
 		Check(!state.IsProcessing(false, hdr_state, changed), "Ending a session must clear active state");
+		changed = off;
+		changed.GamutExpansion = 50;
+		Check(!state.IsProcessing(true, sdr, changed), "Gamut expansion must pause in SDR");
+		Check(state.IsProcessing(true, hdr_state, changed), "Gamut-only HDR session must stay active");
+		changed.GamutExpansion = 0;
+		Check(!state.IsProcessing(true, hdr_state, changed), "Zero strength must invalidate active state");
+		changed.GamutExpansion = 100;
+		changed.Bypass = true;
+		Check(!state.IsProcessing(true, hdr_state, changed), "Bypass must pause gamut expansion");
 		Check(live::BuildGammaRamp(baseline, sdr, off) == baseline,
 		      "SDR identity must preserve captured calibration exactly");
 		live::Output hdr;

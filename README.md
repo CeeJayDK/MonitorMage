@@ -122,7 +122,9 @@ if the main app crashes. You only need to start MonitorMage.exe once.
   adjustments. Night light has its own display choices.
 - Windows Color filters is a separate Windows setting. MonitorMage's power
   button and Exit do not turn that Windows feature off.
-- General **3D LUTs**, adaptive vibrance and gamut expansion are not included.
+- General **3D LUTs** and adaptive vibrance are not included.
+  Gamut expansion is experimental in development builds from 0.116.0; it is
+  not part of the first public beta linked above.
   The graph and LUT export show the separate RGB curves, not matrix effects.
 
 Hardware testing is ongoing. The [test checklist](BETA_CHECKLIST.txt) has short
@@ -130,6 +132,17 @@ checks you can try. If something goes wrong, [open an issue](https://github.com/
 with what you did, what happened, the app version, Windows version, graphics
 card and display setup. Please read any diagnostic report before sharing it;
 it can contain display details and program names. Reports are not uploaded automatically.
+
+## Experimental gamut expansion (development build)
+
+Version 0.116.0 adds **Gamut expansion** with a strength slider. It makes colors
+richer on the selected HDR display while aiming to keep grays unchanged.
+Turn Windows HDR on, scroll down the Effects list, open **Gamut expansion**,
+turn it on and try **25%**. Release the slider to apply the change.
+
+This first version affects all content on that display, pauses in SDR, and
+needs a compatible driver and display color profile outside clone mode.
+See the [short guide](GAMUT_EXPANSION.txt) for its current limits.
 
 ## Build from source
 

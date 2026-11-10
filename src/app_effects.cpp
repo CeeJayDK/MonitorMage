@@ -38,6 +38,15 @@ void ToggleEffect(int effect)
 		RefreshInterface();
 		return;
 	}
+	if (effect == effect::GamutExpansion)
+	{
+		auto& look = CurrentPreset(preset_role::Look).current;
+		look.GamutEnabled = !look.GamutEnabled;
+		OnPresetEdited(preset_role::Look);
+		ApplyLiveCorrections();
+		RefreshInterface();
+		return;
+	}
 	if (effect >= effect::Saturation)
 	{
 		auto& look = CurrentPreset(preset_role::Look).current;
@@ -84,7 +93,7 @@ void MoveCreative(int effect, int target)
 {
 	auto order = CreativeOrder();
 	if (effect == effect::HdrGamma || effect >= effect::Saturation || target < 0 ||
-	    target >= static_cast<int>(order.size()) - 2)
+	    target >= static_cast<int>(order.size()) - 3)
 		return;
 	const auto before = effect_order;
 	const auto found = std::find(order.begin(), order.end(), effect);
@@ -126,6 +135,8 @@ std::vector<Parameter> SliderParameters()
 			     { L"Output white", 5, 100, &adjustments.Levels[color::OUTPUT_WHITE], 100 } };
 	if (selected_effect == effect::ShadowsHighlights)
 		return { { L"Shadows", -50, 50, &adjustments.Shadows }, { L"Highlights", -50, 50, &adjustments.Highlights } };
+	if (selected_effect == effect::GamutExpansion)
+		return { { L"Strength", 0, 100, &CurrentPreset(preset_role::Look).current.GamutStrength, 0 } };
 	if (selected_effect == effect::Saturation)
 		return { { L"Saturation", 0, color::SATURATION_MAXIMUM, &CurrentPreset(preset_role::Look).current.Saturation,
 			       100 } };

@@ -107,7 +107,9 @@ static bool LutProcessingActive()
 	static live::ProcessingState cache;
 	if (!live_session.IsActive())
 		return cache.IsProcessing(false, live_output, {});
-	return cache.IsProcessing(true, live_output, CurrentSettings());
+	auto settings = CurrentSettings();
+	if (!live_session.IsGamutActive()) settings.GamutExpansion = 0;
+	return cache.IsProcessing(true, live_output, settings);
 }
 
 bool IsColorMatrixNeeded()
@@ -163,6 +165,8 @@ live::Settings CurrentSettings()
 		                      correction_first };
 	settings.Adjustments = CurrentPreset(preset_role::Look).current.Adjustments;
 	settings.Order = effect_order;
+	const auto& look = CurrentPreset(preset_role::Look).current;
+	settings.GamutExpansion = look.GamutEnabled ? look.GamutStrength : 0;
 	settings.ApplyInSdr = CurrentPreset(preset_role::Correction).current.ApplyInSdr;
 	const auto source_index = SelectedSourceIndex();
 	const auto output = live_session.IsActive() ? live_output
@@ -324,7 +328,7 @@ void ApplyLiveCorrections()
 		display_retry_pending = false;
 		mode_reset_pending = false;
 		display_attempts = 0;
-		if (!LutProcessingActive())
+		if (!LutProcessingActive() && live_session.GamutIssue().empty())
 		{
 			const int stopped = live_session.Stop();
 			if (stopped != 0 && stopped != 10 && stopped != 11)

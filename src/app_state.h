@@ -48,7 +48,7 @@ namespace app
 {
 // ---- Constants, types and program state ----
 
-constexpr int SIDEBAR_WIDTH = 194;
+constexpr int SIDEBAR_WIDTH = 208; // Keep long effect names readable beside the scrollbar.
 constexpr int PANE_OFFSET = SIDEBAR_WIDTH - 186;
 constexpr int CLIENT_WIDTH = 768 + PANE_OFFSET;
 constexpr int CLIENT_HEIGHT = 552;

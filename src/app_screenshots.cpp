@@ -274,6 +274,7 @@ void TakeScreenshot()
 		screenshot::Request request;
 		request.output = display_sources[index];
 		request.settings = CurrentSettings();
+		if (!live_session.IsGamutActive()) request.settings.GamutExpansion = 0;
 		request.folder = options.folder;
 		request.sdr_copy = options.sdr_copy;
 		const bool powered = corrections_requested && !power_suspended && !hdr_pending &&

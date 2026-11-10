@@ -17,6 +17,8 @@ struct State
 	std::function<void(int, int)> move;
 	bool initialized = false, paused = false;
 	bool powered = true, tracking = false;
+	bool gamut_powered = true;
+	int selected_role = -1;
 	bool buffering = false;
 	std::array<bool, effect::Count> enabled {};
 	std::vector<int> order;
@@ -266,17 +268,19 @@ void Attach(HWND list, std::function<void(int)> toggle, std::function<void(int, 
 }
 
 void Update(HWND list, const std::vector<int>& order, const std::array<bool, effect::Count>& enabled, bool paused,
-            int selected_role, bool powered)
+            int selected_role, bool powered, bool gamut_powered)
 {
 	auto state = GetListState(list);
 	if (!state)
 		return;
-	if (state->powered != powered)
+	if (state->powered != powered || state->gamut_powered != gamut_powered)
 	{
 		state->powered = powered;
+		state->gamut_powered = gamut_powered;
 		InvalidateRect(list, nullptr, FALSE);
 	}
 	const bool rebuild = !state->initialized || state->order != order;
+	const bool selection_changed = state->selected_role != selected_role;
 	if (!state->initialized || state->order != order || state->enabled != enabled || state->paused != paused)
 	{
 		const int top = static_cast<int>(SendMessageW(list, LB_GETTOPINDEX, 0, 0));
@@ -305,7 +309,7 @@ void Update(HWND list, const std::vector<int>& order, const std::array<bool, eff
 		state->paused = paused;
 		const auto selected = std::find(order.begin(), order.end(), selected_role);
 		SendMessageW(list, LB_SETCURSEL, selected == order.end() ? -1 : static_cast<int>(selected - order.begin()), 0);
-		SendMessageW(list, LB_SETTOPINDEX, top, 0);
+		if (!selection_changed) SendMessageW(list, LB_SETTOPINDEX, top, 0);
 		SendMessageW(list, WM_SETREDRAW, TRUE, 0);
 		InvalidateRect(list, nullptr, FALSE);
 	}
@@ -317,6 +321,7 @@ void Update(HWND list, const std::vector<int>& order, const std::array<bool, eff
 		SendMessageW(list, LB_SETITEMHEIGHT, 0, height);
 	if (SendMessageW(list, LB_GETCURSEL, 0, 0) != row)
 		SendMessageW(list, LB_SETCURSEL, row, 0);
+	state->selected_role = selected_role;
 	if (rebuild || height_changed)
 		RefreshHelp(list, *state);
 }
@@ -328,6 +333,7 @@ static bool DrawRow(const DRAWITEMSTRUCT& item)
 		return false;
 	const int effect = static_cast<int>(item.itemData);
 	const bool enabled = state->enabled[effect];
+	const bool powered = state->powered && (effect != effect::GamutExpansion || state->gamut_powered);
 	const bool selected = (item.itemState & ODS_SELECTED) != 0;
 	const auto rect = item.rcItem;
 	auto dc = item.hDC;
@@ -356,7 +362,7 @@ static bool DrawRow(const DRAWITEMSTRUCT& item)
 	DeleteObject(brush);
 	auto font = reinterpret_cast<HFONT>(SendMessageW(list, WM_GETFONT, 0, 0));
 	auto old_font = SelectObject(dc, font);
-	SetTextColor(dc, enabled && (effect != effect::HdrGamma || state->powered) ? ui::THEME_TEXT : ui::THEME_MUTED);
+	SetTextColor(dc, enabled && ((effect != effect::HdrGamma && effect != effect::GamutExpansion) || powered) ? ui::THEME_TEXT : ui::THEME_MUTED);
 	RECT label { rect.left + ScaleForDpi(list, 29), rect.top + ScaleForDpi(list, 2), rect.right - ScaleForDpi(list, 37),
 		         rect.top + ScaleForDpi(list, 20) };
 	DrawTextW(dc, EFFECT_NAMES[effect], -1, &label, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
@@ -370,6 +376,7 @@ static bool DrawRow(const DRAWITEMSTRUCT& item)
 	label.bottom = rect.bottom - ScaleForDpi(list, 3);
 	DrawTextW(dc,
 	          effect == effect::HdrGamma && state->paused ? L"Paused by app"
+	          : effect == effect::GamutExpansion          ? L"Experimental / HDR"
 	          : effect >= effect::FirstWindows            ? L"All displays"
 	          : effect != effect::HdrGamma                ? L"Creative look"
 	                                                      : L"Monitor correction",
@@ -377,7 +384,7 @@ static bool DrawRow(const DRAWITEMSTRUCT& item)
 	SelectObject(dc, old_font);
 	DeleteObject(sub_font);
 	RECT toggle { rect.right - ScaleForDpi(list, 38), rect.top, rect.right, rect.bottom };
-	ui::PaintToggle(list, dc, toggle, enabled, effect == effect::ColorFilters ? true : state->powered);
+	ui::PaintToggle(list, dc, toggle, enabled, effect == effect::ColorFilters ? true : powered);
 	// One physical pixel at group edges and between rows, without doubling
 	// the shared boundary of adjacent items. Corrections use the same dark ink.
 	HBRUSH line_ink = CreateSolidBrush(RGB(29, 31, 35));

@@ -25,6 +25,7 @@ struct Settings
 	std::vector<int> Order;
 	bool ApplyInSdr = false;
 	double NightWarmth = 0; // Independent correction; survives creative bypass.
+	int GamutExpansion = 0; // Experimental HDR-only expansion, percent of safe P3 range.
 };
 
 std::vector<Output> ActiveOutputs();
@@ -56,6 +57,8 @@ public:
 	Session& operator=(const Session&) = delete;
 	bool IsActive() const;
 	bool HasSameDisplayMode(const Output&) const;
+	bool IsGamutActive() const;
+	std::string GamutIssue() const;
 	void InheritCarryOver(const Session&);
 	void Start(const Output&, const Settings&, bool reset_to_identity = false);
 	void Update(const Output&, const Settings&);

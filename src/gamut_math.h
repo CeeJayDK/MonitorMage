@@ -92,9 +92,22 @@ inline Matrix RgbToXyz(const Primaries& primaries)
 	return matrix;
 }
 
-// Reinterpret source RGB toward a chosen wider set of primaries. This is an
-// intentional enhancement, not an accuracy correction or adaptive vibrance.
-// Both spaces must share a white point so neutral colors remain neutral.
+// Reduce color toward a neutral with the same Y luminance. A strong,
+// nonsingular transform helps verify that the display applies MHC2 matrices.
+inline Matrix DesaturationXyz(const Chromaticity& white, double strength)
+{
+	if (!std::isfinite(strength) || strength < 0.0 || strength > 1.0)
+		throw std::invalid_argument("Desaturation strength must be between zero and one");
+	const auto neutral = ToXyz(white);
+	auto matrix = IDENTITY;
+	for (size_t row = 0; row < 3; ++row)
+		for (size_t column = 0; column < 3; ++column)
+			matrix[row][column] = (1.0 - strength) * IDENTITY[row][column] +
+				strength * (column == 1 ? neutral[row] : 0.0);
+	return matrix;
+}
+
+// Intentionally expand colors toward wider primaries, preserving neutrals.
 inline Matrix ExpansionXyz(const Primaries& source, const Primaries& destination, double strength)
 {
 	if (!std::isfinite(strength) || strength < 0.0 || strength > 1.0)

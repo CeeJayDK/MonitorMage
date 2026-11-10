@@ -1,6 +1,7 @@
 #include "live_lut.h"
 #include "app_settings.h"
 #include "color_math.h"
+#include "mhc_backend.h"
 #include <algorithm>
 #include <cstddef>
 #include <cmath>
@@ -116,6 +117,7 @@ struct BaselineRecipe
 struct Shared
 {
 	volatile LONG applied = 0, pending = 0;
+	LONG mhc_backend = 0;
 	Ramp last {}, candidate {};
 	wchar_t source[32] {}, identity[2048] {};
 	BaselineRecipe recipe;
@@ -252,6 +254,27 @@ int RestoreOutput(const Output& output, const Snapshot& snapshot, Shared* shared
 
 int RestoreSnapshot(const Snapshot& snapshot, Shared* shared)
 {
+	if (shared->mhc_backend)
+	{
+		auto& recovery = *reinterpret_cast<mhc::Recovery*>(reinterpret_cast<unsigned char*>(shared) + sizeof(Shared));
+		if (!mhc::Restore(recovery)) return 10;
+		const auto output = FindOutputForSnapshot(snapshot);
+		if (output.name.empty()) return 11;
+		DC dc(output.name);
+		if (!dc.handle) return 12;
+		// Association changes can trigger a delayed Windows calibration reload.
+		// Observe only the bounded restoration interval, never the idle session.
+		for (int attempt = 0; attempt < 20; ++attempt)
+		{
+			Ramp current {};
+			if (!GetDeviceGammaRamp(dc.handle, &current)) return 12;
+			if (MaxRampDifference(current, snapshot.baseline) > 2)
+				SetDeviceGammaRamp(dc.handle, const_cast<Ramp*>(&snapshot.baseline));
+			Sleep(50);
+		}
+		Ramp current {};
+		return GetDeviceGammaRamp(dc.handle, &current) && MaxRampDifference(current, snapshot.baseline) <= 2 ? 0 : 14;
+	}
 	if (InterlockedCompareExchange(&shared->applied, 0, 0) == 0 &&
 	    InterlockedCompareExchange(&shared->pending, 0, 0) == 0)
 		return 0;
@@ -545,6 +568,9 @@ struct Session::Impl
 	std::unique_ptr<View> view;
 	std::wstring file;
 	bool running = false, finishing = false;
+	mhc::Prepared gamut_profile;
+	std::string gamut_issue;
+	int gamut_strength = -1;
 	int Finish()
 	{
 		if (!running)
@@ -584,6 +610,16 @@ bool Session::IsActive() const
 bool Session::HasSameDisplayMode(const Output& output) const
 {
 	return IsActive() && output.identity == _impl->snapshot.identity;
+}
+
+bool Session::IsGamutActive() const
+{
+	return IsActive() && _impl->view->shared->mhc_backend && _impl->gamut_strength > 0;
+}
+
+std::string Session::GamutIssue() const
+{
+	return _impl ? _impl->gamut_issue : std::string {};
 }
 
 void Session::InheritCarryOver(const Session& other)
@@ -633,6 +669,7 @@ void Session::Start(const Output& requested, const Settings& settings, bool rese
 		session->snapshot.baseline = session->baseline;
 	session->file = NewTempFilePath();
 	const auto recipe = RecipeFor(session->snapshot.baseline, output);
+	const bool gamut_backend = output.hdr && !settings.Bypass && settings.GamutExpansion > 0;
 	static LONG serial = 0;
 	const auto key = std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()) + L"-" +
 	                 std::to_wstring(InterlockedIncrement(&serial));
@@ -641,13 +678,28 @@ void Session::Start(const Output& requested, const Settings& settings, bool rese
 	session->ready.handle = CreateEventW(nullptr, TRUE, FALSE, ready_name.c_str());
 	session->done.handle = CreateEventW(nullptr, TRUE, FALSE, done_name.c_str());
 	session->mapping.handle =
-		CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, MappingSize(recipe), map_name.c_str());
+		CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+			gamut_backend ? static_cast<DWORD>(sizeof(Shared) + sizeof(mhc::Recovery)) : MappingSize(recipe), map_name.c_str());
 	if (!session->ready.handle || !session->done.handle || !session->mapping.handle)
 		throw std::runtime_error("Cannot initialize recovery helper");
 	session->view = std::make_unique<View>(session->mapping.handle);
 	if (!session->view->shared)
 		throw std::runtime_error("Cannot map recovery state");
 	WriteRecoveryData(*session->view->shared, session->snapshot, recipe);
+	if (gamut_backend)
+	{
+		auto& recovery = *reinterpret_cast<mhc::Recovery*>(reinterpret_cast<unsigned char*>(session->view->shared) + sizeof(Shared));
+		try
+		{
+			session->gamut_profile = mhc::Prepare(output.name, recovery);
+			session->view->shared->mhc_backend = 1;
+		}
+		catch (const std::exception& error)
+		{
+			// Unsupported HDR/profile configurations keep the ordinary curves.
+			session->gamut_issue = error.what();
+		}
+	}
 	if (own_carry_over || reset_to_identity)
 	{
 		session->view->shared->last = captured;
@@ -689,6 +741,16 @@ void Session::Update(const Output& output, const Settings& settings)
 		throw std::runtime_error("Display mode changed; re-enable after checking the new configuration");
 	if (WaitForSingleObject(_impl->child.handle, 0) != WAIT_TIMEOUT)
 		throw std::runtime_error("Recovery helper stopped; disabling corrections");
+	if (settings.Bypass || settings.GamutExpansion == 0) _impl->gamut_issue.clear();
+	const bool gamut_backend = output.hdr && !settings.Bypass && settings.GamutExpansion > 0 && _impl->gamut_issue.empty();
+	if (gamut_backend != (_impl->view->shared->mhc_backend != 0))
+	{
+		const int stopped = Stop();
+		if (stopped != 0 && stopped != 10 && stopped != 11)
+			throw std::runtime_error("Previous display colors could not be restored");
+		Start(output, settings);
+		return;
+	}
 	const auto current_output = FindOutputForSnapshot(_impl->snapshot);
 	if (current_output.name.empty() || !current_output.supported)
 		throw std::runtime_error("Display configuration changed or is unsupported");
@@ -697,6 +759,20 @@ void Session::Update(const Output& output, const Settings& settings)
 	if (!dc.handle || !GetDeviceGammaRamp(dc.handle, &current))
 		throw std::runtime_error("Cannot read active calibration");
 	auto* shared = _impl->view->shared;
+	if (gamut_backend)
+	{
+		const Ramp next = BuildGammaRamp(_impl->baseline, current_output, settings);
+		if (_impl->gamut_strength == settings.GamutExpansion && next == shared->last) return;
+		auto& recovery = *reinterpret_cast<mhc::Recovery*>(reinterpret_cast<unsigned char*>(shared) + sizeof(Shared));
+		shared->candidate = next;
+		InterlockedExchange(&shared->pending, 1);
+		mhc::Apply(recovery, _impl->gamut_profile, settings.GamutExpansion, next);
+		shared->last = next;
+		_impl->gamut_strength = settings.GamutExpansion;
+		InterlockedExchange(&shared->applied, 1);
+		InterlockedExchange(&shared->pending, 0);
+		return;
+	}
 	const bool applied = InterlockedCompareExchange(&shared->applied, 0, 0) != 0;
 	if (!IsRampOurs(current, _impl->snapshot.baseline, shared->last, shared->candidate, applied, false))
 		throw std::runtime_error("Another calibration changed the ramp; its adjustment will be preserved");
@@ -735,7 +811,7 @@ int Session::Stop()
 	const int code = _impl->Finish();
 	if ((code == 0 || code == 10) && !diagnostics_enabled)
 		RemoveSessionLogs(_impl->file);
-	if (code == 11 && _impl->view && _impl->view->shared && _impl->view->shared->applied &&
+	if (code == 11 && _impl->view && _impl->view->shared && !_impl->view->shared->mhc_backend && _impl->view->shared->applied &&
 	    MaxRampDifference(_impl->view->shared->last, _impl->snapshot.baseline) > 2)
 	{
 		_previous_correction = _impl->view->shared->last;

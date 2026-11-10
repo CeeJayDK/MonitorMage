@@ -52,6 +52,21 @@ int main(int argc, char** argv)
 		Check(!presets::Decode(look_text).SaturationEnabled && presets::Decode(look_text).Saturation == 100,
 		      "Older looks must not change desktop saturation");
 		Check(!presets::Decode(look_text).MonochromeEnabled, "Old looks must keep Channel mixer off");
+		Check(!presets::Decode(look_text).GamutEnabled && presets::Decode(look_text).GamutStrength == 0,
+			"Old looks must keep gamut expansion off");
+		for (int strength : { 0, 37, 100 })
+		{
+			auto expanded = look;
+			expanded.GamutEnabled = true;
+			expanded.GamutStrength = strength;
+			const auto encoded = presets::Encode(expanded);
+			Check(presets::Decode(encoded) == expanded, "Gamut look must round-trip");
+			expanded.GamutEnabled = false;
+			Check(presets::Decode(presets::Encode(expanded)) == expanded, "Disabled gamut strength must round-trip");
+		}
+		auto invalid_gamut = look;
+		invalid_gamut.GamutStrength = 101;
+		Rejects([&] { presets::Encode(invalid_gamut); }, "Invalid gamut strength accepted");
 		auto mixer_look = look;
 		mixer_look.MonochromeEnabled = true;
 		mixer_look.Monochrome = { 95, 35, 0 };

@@ -161,7 +161,7 @@ static std::optional<StartupOptions> ReadStartupOptions(int argument_count, LPWS
 	const bool render =
 		(arguments && argument_count == 3 &&
 	     (std::wstring(arguments[1]) == L"--render-small" || std::wstring(arguments[1]) == L"--render-small-profiles" ||
-	      std::wstring(arguments[1]) == L"--render-mixer")) ||
+	      std::wstring(arguments[1]) == L"--render-mixer" || std::wstring(arguments[1]) == L"--render-gamut")) ||
 		arguments && argument_count == 3 &&
 			(std::wstring(arguments[1]) == L"--render-saturation" ||
 	         std::wstring(arguments[1]) == L"--render-matrix-preview" ||
@@ -181,7 +181,8 @@ static std::optional<StartupOptions> ReadStartupOptions(int argument_count, LPWS
 	const std::wstring render_file = render ? arguments[2] : L"";
 	const std::wstring render_mode = render ? arguments[1] : L"";
 	const bool render_tray = render && std::wstring(arguments[1]) == L"--render-tray";
-	const bool render_hdr = render && std::wstring(arguments[1]) == L"--render-hdr";
+	const bool render_hdr = render && (std::wstring(arguments[1]) == L"--render-hdr" ||
+		std::wstring(arguments[1]) == L"--render-gamut");
 	const bool render_profiles = render && (std::wstring(arguments[1]) == L"--render-profiles" ||
 	                                        std::wstring(arguments[1]) == L"--render-small-profiles");
 	const bool render_application = render && std::wstring(arguments[1]) == L"--render-application";
@@ -501,6 +502,14 @@ static int RunInterfaceTest()
 static HWND PrepareRenderScene(const StartupOptions& options)
 {
 	HWND target = main_window;
+	if (options.render_mode == L"--render-gamut")
+	{
+		selected_effect = effect::GamutExpansion;
+		CurrentPreset(preset_role::Look).current.GamutEnabled = true;
+		CurrentPreset(preset_role::Look).current.GamutStrength = 75;
+		corrections_requested = true;
+		RefreshInterface();
+	}
 	if (options.render_mode == L"--render-saturation")
 	{
 		selected_effect = effect::Saturation;
@@ -556,7 +565,7 @@ static HWND PrepareRenderScene(const StartupOptions& options)
 			{ { L"C:\\Games\\Example game.exe", L"Example game", SIZE_T { 2400 } * 1048576, true, true },
 		      { L"C:\\Video\\vlc.exe", L"VLC media player", SIZE_T { 420 } * 1048576, true, true },
 		      { L"C:\\Browser\\browser.exe", L"Web browser", SIZE_T { 1300 } * 1048576, true, true } });
-	if (options.render_hdr || options.render_application)
+	if ((options.render_hdr && options.render_mode != L"--render-gamut") || options.render_application)
 	{
 		selected_effect = effect::HdrGamma;
 		RefreshPresetChoice();

@@ -1,5 +1,5 @@
 MonitorMage - Read me
-First beta release - package 0.111.2; application version 0.111.0
+Development build 0.116.0 - experimental gamut expansion
 
 MonitorMage changes the colors and brightness of your screen. It stays near
 the Windows clock so you can leave your chosen look on while using other apps.
@@ -14,7 +14,8 @@ is not promised. The HDR tests so far used a GTX 1660 and LG OLED B2 on Windows 
 Saturation and Channel mixer apply to all displays and can be skipped by some
 fullscreen games. Windows Color filters remains a separate Windows setting.
 Imported LUTs must describe separate red, green and blue curves; general 3D
-color-grading LUTs are not supported. Gamut expansion is not included yet.
+color-grading LUTs are not supported. Gamut expansion is experimental; see
+GAMUT_EXPANSION.txt before trying it.
 
 
 GET STARTED
@@ -185,3 +186,15 @@ LICENSE AND PROJECT
 
 LICENSE.txt contains the distribution terms. Keep it with copies of the app.
 Project, releases and issue reports: https://github.com/CeeJayDK/MonitorMage
+
+EXPERIMENTAL GAMUT EXPANSION
+
+1. Turn Windows HDR on and choose your display below the graph.
+2. Scroll down Effects and click Gamut expansion.
+3. Turn it on, try 25% strength and release the slider.
+4. Use Bypass look to compare, then Save as to keep your look.
+
+This changes all content on that HDR display and pauses in SDR. It needs a
+compatible driver and display color profile outside clone mode. Other HDR
+calibration profiles are kept, so expansion may remain paused.
+Read GAMUT_EXPANSION.txt for the short guide and current limits.

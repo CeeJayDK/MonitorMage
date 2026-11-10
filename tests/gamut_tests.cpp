@@ -23,6 +23,14 @@ int main()
 	try
 	{
 		const auto srgb = gamut::RgbToXyz(gamut::SRGB);
+		const auto desaturate = gamut::DesaturationXyz(gamut::SRGB.white, 0.9);
+		const auto white = gamut::ToXyz(gamut::SRGB.white);
+		Near(gamut::Multiply(desaturate, white), white);
+		const auto red_xyz = gamut::Multiply(srgb, gamut::Vector { 1.0, 0.0, 0.0 });
+		const auto muted_red = gamut::Multiply(desaturate, red_xyz);
+		Near(muted_red, { 0.1 * red_xyz[0] + 0.9 * white[0] * red_xyz[1],
+			red_xyz[1], 0.1 * red_xyz[2] + 0.9 * white[2] * red_xyz[1] });
+		Near(gamut::Multiply(gamut::Inverse(desaturate), muted_red), red_xyz);
 		Near(srgb[0], { .4123907993, .3575843394, .1804807884 });
 		for (const auto& space : { gamut::SRGB, gamut::DISPLAY_P3, gamut::BT2020 })
 		{

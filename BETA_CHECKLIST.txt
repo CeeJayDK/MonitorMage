@@ -74,3 +74,15 @@ saves a report on your computer. Nothing is sent automatically. Read it before
 sharing: it includes display details and running program names.
 
 
+
+EXPERIMENTAL GAMUT EXPANSION (0.116.0 DEVELOPMENT BUILD)
+
+- On an HDR display outside clone mode, compare 0%, 25% and 100% using a
+  colorful picture with some grays. Colors should get richer, grays stay neutral.
+- Turn the effect off, bypass the look and turn master power off separately.
+  Previous colors should return each time. Check again after exiting.
+- Save a look with the effect, choose another look, then load it again.
+- Switch Windows HDR off and back on. Expansion should pause in SDR.
+- Try a MonitorMage HDR screenshot. It should include the stronger colors.
+- Report brief flashes, leftover color changes, or any fullscreen games that
+  skip the effect. Include the app version and display setup.

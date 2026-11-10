@@ -194,8 +194,12 @@ static void RefreshEffectLists(int source_index, bool valid)
 	for (int i = 2; i < 8; ++i)
 		enabled[i] = AdjustmentEnabled(i);
 	enabled[effect::Saturation] = CurrentPreset(preset_role::Look).current.SaturationEnabled;
+	enabled[effect::GamutExpansion] = CurrentPreset(preset_role::Look).current.GamutEnabled;
 	enabled[effect::ChannelMixer] = CurrentPreset(preset_role::Look).current.MonochromeEnabled;
-	effects::Update(effect_list, CreativeOrder(), enabled, false, selected_effect, corrections_requested);
+	const bool gamut_powered = corrections_requested && !IsLookBypassed() && !power_suspended && !hdr_pending &&
+		profile_action != applications::Action::Disable && valid && display_sources[source_index].hdr &&
+		live_session.GamutIssue().empty();
+	effects::Update(effect_list, CreativeOrder(), enabled, false, selected_effect, corrections_requested, gamut_powered);
 	effects::Update(correction_list, { 1 }, enabled, profile_action == applications::Action::PauseHdr, selected_effect,
 	                correction_powered);
 	const bool night_powered =
@@ -215,6 +219,7 @@ static void RefreshEffectLists(int source_index, bool valid)
 	                 selected_effect == effect::ColorFilters ? true
 	                 : selected_effect == effect::NightLight ? night_powered
 	                 : selected_effect == effect::HdrGamma   ? correction_powered
+	                 : selected_effect == effect::GamutExpansion ? gamut_powered
 	                                                         : corrections_requested);
 	SetControlVisible(selected_effect_toggle, !settings_page);
 	SetControlVisible(reset_button, !settings_page && (selected_effect < effect::FirstWindows ||
@@ -249,6 +254,9 @@ static void RefreshEffectDescription()
 		SetTextIfChanged(
 			effect_description,
 			L"Windows color filters apply to all displays for your account. They stay on when MonitorMage is off or closed.");
+	if (selected_effect == effect::GamutExpansion)
+		SetTextIfChanged(effect_description,
+			L"Experimental: richer colors on the selected HDR display. Affects all content. 0% leaves colors unchanged. Release the slider to apply. Paused in SDR.");
 	if (selected_effect == effect::Saturation)
 		SetTextIfChanged(effect_description, L"All displays: 0% grayscale, 100% unchanged. Strong boosts may clip.");
 	if (selected_effect == effect::ChannelMixer)
@@ -339,6 +347,8 @@ static void RefreshAdjustmentHelp(const std::vector<Parameter>& controls)
 	if (selected_effect >= effect::FirstCreative && selected_effect <= effect::ShadowsHighlights)
 		for (size_t i = 0; i < controls.size(); ++i)
 			ui::SetHelpText(adjustment_sliders[i], PARAMETER_HELP[selected_effect - effect::FirstCreative][i]);
+	if (selected_effect == effect::GamutExpansion)
+		ui::SetHelpText(adjustment_sliders[0], L"Gamut expansion strength");
 	if (selected_effect == effect::Saturation)
 		ui::SetHelpText(adjustment_sliders[0], L"Color strength");
 	if (selected_effect == effect::ChannelMixer)
@@ -520,6 +530,12 @@ static std::wstring BuildStatusText(bool applying)
 	if (!night_message.empty() && !render_only)
 	{
 		status_text = night_message;
+		status_error = true;
+	}
+	const auto gamut_issue = live_session.GamutIssue();
+	if (!render_only && !gamut_issue.empty() && CurrentSettings().GamutExpansion > 0 && !IsLookBypassed())
+	{
+		status_text = L"Gamut expansion is paused. " + ui::messages::FriendlyError(gamut_issue);
 		status_error = true;
 	}
 	return status_text;
@@ -737,7 +753,7 @@ void LayoutEditorControls()
 	PlaceControl(corrections_heading, 13, 16, 160, 28);
 	PlaceControl(correction_list, 0, 48, SIDEBAR_WIDTH, 36);
 	PlaceControl(windows_effect_list, 0, 84, SIDEBAR_WIDTH, 72);
-	const int effect_rows = std::min(static_cast<int>(CreativeOrder().size()), 10),
+	const int effect_rows = std::min(static_cast<int>(CreativeOrder().size()), 9),
 			  effect_height = effect_rows * effects::ROW_HEIGHT;
 	PlaceControl(effects_label, 13, 168, 160, 24);
 	PlaceControl(effect_list, 0, 196, SIDEBAR_WIDTH, effect_height);

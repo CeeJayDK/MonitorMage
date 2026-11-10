@@ -1,4 +1,5 @@
 #include "screenshot.h"
+#include "gamut_math.h"
 #include "presets.h"
 #include "third_party/fpng/fpng.h"
 #include <cstring>
@@ -88,6 +89,16 @@ Image Process(Image image, const Request& request)
 	constexpr size_t ENTRIES = 16385;
 	std::array<std::vector<double>, 3> curves;
 	bool curves_changed = false;
+	const bool expand_gamut = image.hdr && !request.settings.Bypass && request.settings.GamutExpansion > 0;
+	gamut::Matrix expansion = gamut::IDENTITY;
+	if (expand_gamut)
+	{
+		const auto rgb_xyz = gamut::RgbToXyz(gamut::SRGB);
+		const double limit = gamut::MaximumWireStrength(gamut::SRGB, gamut::DISPLAY_P3, gamut::BT2020);
+		expansion = gamut::Multiply(gamut::Inverse(rgb_xyz),
+			gamut::Multiply(gamut::ExpansionXyz(gamut::SRGB, gamut::DISPLAY_P3,
+				request.settings.GamutExpansion / 100.0 * limit), rgb_xyz));
+	}
 	for (size_t c = 0; c < curves.size(); ++c)
 	{
 		curves[c].resize(ENTRIES);
@@ -100,7 +111,7 @@ Image Process(Image image, const Request& request)
 			curves[c][i] = image.hdr ? color::PqToNits(mapped) / 80.0 : mapped;
 		}
 	}
-	if (!curves_changed && (image.matrix_in_capture ||
+	if (!expand_gamut && !curves_changed && (image.matrix_in_capture ||
 	    matrix_color::MaxDifference(request.matrix, matrix_color::IdentityMatrix()) < 1e-7f))
 		return image;
 	// A square-root-spaced HDR table allocates precision to the shadows. It
@@ -109,6 +120,11 @@ Image Process(Image image, const Request& request)
 	{
 		if (!image.matrix_in_capture)
 			pixel = ApplyMatrix(pixel, request.matrix);
+		if (expand_gamut)
+		{
+			const auto expanded = gamut::Multiply(expansion, gamut::Vector { pixel[0], pixel[1], pixel[2] });
+			for (size_t c = 0; c < 3; ++c) pixel[c] = static_cast<float>(expanded[c]);
+		}
 		if (image.hdr)
 			pixel = Linear709To2020(pixel);
 		for (size_t c = 0; c < pixel.size(); ++c)
