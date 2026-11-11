@@ -231,14 +231,7 @@ static void ChangeCurvePoint(HWND hwnd, LPARAM point)
 		std::clamp((plot.bottom - GET_Y_LPARAM(point)) / static_cast<double>(plot.bottom - plot.top), low, high);
 	OnPresetEdited(preset_role::Look);
 	RefreshInterface();
-	if (corrections_requested)
-	{
-		const auto& look = CurrentPreset(preset_role::Look).current;
-		if (slider_dragging && look.GamutEnabled && look.GamutStrength > 0)
-			KillTimer(main_window, TIMER_APPLY);
-		else
-			SetTimer(main_window, TIMER_APPLY, 100, nullptr);
-	}
+	ScheduleAdjustmentApply();
 }
 
 static void DrawWebsiteLink(const DRAWITEMSTRUCT& item)
@@ -372,7 +365,7 @@ static void FinishCurveDrag(HWND hwnd)
 			ReleaseCapture();
 		OnPresetEdited(preset_role::Look);
 		RefreshInterface();
-		if (corrections_requested) SetTimer(main_window, TIMER_APPLY, 100, nullptr);
+		ScheduleAdjustmentApply(true);
 	}
 }
 
@@ -398,8 +391,7 @@ static void MoveCurvePointWithKey(WPARAM w_param)
 		curve[i] = std::clamp(curve[i] + (w_param == VK_UP ? .01 : -.01), i ? curve[i - 1] : 0,
 		                      i + 1 < curve.size() ? curve[i + 1] : 1);
 		OnPresetEdited(preset_role::Look);
-		if (corrections_requested)
-			SetTimer(main_window, TIMER_APPLY, 100, nullptr);
+		ScheduleAdjustmentApply();
 	}
 	RefreshInterface();
 }

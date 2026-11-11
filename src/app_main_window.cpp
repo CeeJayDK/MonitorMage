@@ -535,15 +535,7 @@ static void OnSliderMoved(HWND hwnd, WPARAM w_param, LPARAM l_param)
 	if (reinterpret_cast<HWND>(l_param) == contrast_slider || reinterpret_cast<HWND>(l_param) == pivot_slider)
 		OnPresetEdited(preset_role::Look);
 	RefreshInterface();
-	if (corrections_requested)
-	{
-		const auto& look = CurrentPreset(preset_role::Look).current;
-		// Profile installation is a handoff, not a per-frame operation.
-		if (slider_dragging && (look.GamutEnabled || live_session.IsGamutActive() || live_session.IsClampActive()))
-			KillTimer(hwnd, TIMER_APPLY);
-		else
-			SetTimer(hwnd, TIMER_APPLY, 100, nullptr);
-	}
+	ScheduleAdjustmentApply(LOWORD(w_param) == TB_ENDTRACK);
 }
 
 // ---- One function for each button or list that needs more than a line or two ----
@@ -1102,6 +1094,7 @@ static void OnHdrTimer(HWND hwnd)
 {
 	KillTimer(hwnd, TIMER_HDR);
 	const auto state = hdr::ReadHdrState(hdr_source);
+	const auto now = GetTickCount64();
 	if (state.available && state.on == hdr_desired && state.target == hdr_transition.target &&
 	    state.adapter.HighPart == hdr_transition.adapter.HighPart &&
 	    state.adapter.LowPart == hdr_transition.adapter.LowPart)
@@ -1119,8 +1112,11 @@ static void OnHdrTimer(HWND hwnd)
 		if (corrections_requested) ScheduleDisplayRecovery(500, true);
 		RefreshInterface();
 	}
-	else if (++hdr_attempts < 6)
-		SetTimer(hwnd, TIMER_HDR, 600, nullptr);
+	else if (now < hdr_deadline)
+	{
+		const auto remaining = hdr_deadline - now;
+		SetTimer(hwnd, TIMER_HDR, static_cast<UINT>(std::min<ULONGLONG>(600, remaining)), nullptr);
+	}
 	else
 	{
 		hdr_pending = false;
@@ -1281,7 +1277,11 @@ static void OnTimer(HWND hwnd, WPARAM timer)
 			break;
 		case TIMER_APPLY:
 			KillTimer(hwnd, TIMER_APPLY);
-			ApplyLiveCorrections();
+			if (adjustment_apply_pending)
+			{
+				adjustment_apply_pending = false;
+				ApplyLiveCorrections();
+			}
 			break;
 		case TIMER_DISPLAY:
 			OnDisplayTimer(hwnd);
@@ -1336,6 +1336,7 @@ static void OnDestroy(HWND hwnd)
 		DestroyWindow(profile_editor::ProfileEditorHandle());
 	KillTimer(hwnd, TIMER_FOREGROUND);
 	KillTimer(hwnd, TIMER_APPLY);
+	adjustment_apply_pending = false;
 	KillTimer(hwnd, TIMER_DISPLAY);
 	KillTimer(hwnd, TIMER_IDLE);
 	KillTimer(hwnd, TIMER_PRESET);

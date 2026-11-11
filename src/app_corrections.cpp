@@ -240,6 +240,7 @@ struct NightSync
 int DisableLiveCorrections(bool retain_request, bool wait)
 {
 	KillTimer(main_window, TIMER_APPLY);
+	adjustment_apply_pending = false;
 	if (!retain_request)
 	{
 		KillTimer(main_window, TIMER_NIGHT);
@@ -318,6 +319,22 @@ void ScheduleDisplayRecovery(unsigned delay, bool force_profile)
 	else display_settling.Stop();
 	force_profile_refresh = force_profile_refresh || (display_settling.IsActive() && force_profile);
 	if (!render_only) SetTimer(main_window, TIMER_DISPLAY, delay, nullptr);
+}
+
+void ScheduleAdjustmentApply(bool final_value)
+{
+	if (!corrections_requested) return;
+	const auto& look = CurrentPreset(preset_role::Look).current;
+	// Building/installing a profile belongs at the end of a drag. Ordinary
+	// ramps and matrices can follow it without waiting for movement to stop.
+	if (slider_dragging && (look.GamutEnabled || live_session.IsGamutActive() || live_session.IsClampActive()))
+	{
+		KillTimer(main_window, TIMER_APPLY);
+		adjustment_apply_pending = false;
+		return;
+	}
+	if (final_value || !adjustment_apply_pending)
+		adjustment_apply_pending = SetTimer(main_window, TIMER_APPLY, final_value ? 1 : 50, nullptr) != 0;
 }
 
 void ApplyLiveCorrections()
@@ -585,10 +602,10 @@ void ToggleWindowsHdrMode()
 			throw std::runtime_error("Restore the display baseline before changing HDR mode");
 		mode_reset_pending = hdr_resume;
 		hdr_pending = true;
-		hdr_attempts = 0;
 		hdr::SetHdrEnabled(state, hdr_desired);
+		hdr_deadline = GetTickCount64() + 3600;
 		live_message = L"Switching Windows HDR...";
-		if (!SetTimer(main_window, TIMER_HDR, 600, nullptr))
+		if (!SetTimer(main_window, TIMER_HDR, 100, nullptr))
 			throw std::runtime_error(
 				"HDR was requested but its completion timer could not start; corrections remain off");
 	}

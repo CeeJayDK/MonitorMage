@@ -1842,6 +1842,34 @@ static int TestSliderRowLayout()
 	return 0;
 }
 
+static int TestAdjustmentScheduling()
+{
+	// Render-only UI: exercise pending edits and master-off cancellation
+	// without requesting any real Windows color changes.
+	if (!render_only) return 270;
+	auto& look = CurrentPreset(preset_role::Look).current;
+	const auto saved = look;
+	corrections_requested = true;
+	slider_dragging = true;
+	look.GamutEnabled = true;
+	ScheduleAdjustmentApply();
+	if (adjustment_apply_pending) return 271;
+	look.GamutEnabled = false;
+	ScheduleAdjustmentApply();
+	if (!adjustment_apply_pending) return 272;
+	// A later profile edit must also cancel a queued ordinary-ramp edit.
+	look.GamutEnabled = true;
+	ScheduleAdjustmentApply();
+	if (adjustment_apply_pending) return 273;
+	slider_dragging = false;
+	ScheduleAdjustmentApply(true);
+	if (!adjustment_apply_pending) return 274;
+	DisableLiveCorrections();
+	if (adjustment_apply_pending) return 275;
+	look = saved;
+	return 0;
+}
+
 static int TestSliderInputStability()
 {
 	// First input changes the clean/dirty indicator. Subsequent slider input must
@@ -2214,6 +2242,7 @@ int RunSurfaceUiTest()
 		                   TestHdrControls,
 		                   TestMonitorAndSidebarLayout,
 		                   TestSliderRowLayout,
+		                   TestAdjustmentScheduling,
 		                   TestSliderInputStability,
 		                   TestNativeControlPainting,
 		                   TestPopupsAndCaptionMenu,

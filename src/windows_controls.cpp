@@ -198,15 +198,15 @@ bool Controller::Poll()
 	const bool exited = WaitForSingleObject(_process, 0) == WAIT_OBJECT_0;
 	if (!exited && GetTickCount64() < _deadline)
 		return false;
-	// The broker can finish before Windows publishes its final saved state.
-	// Give it three timer turns to settle; never keep polling while idle.
-	if (exited && ++_attempts < 3)
-		return false;
 	DWORD code = STILL_ACTIVE;
 	GetExitCodeProcess(_process, &code);
-	StopWaiting();
 	const auto state = ReadColorFilterState();
 	const auto result = CheckCompletion(state, _expected_on, _expected_filter, exited, code);
+	// A completed broker and matching saved settings need no extra delay.
+	// Keep the bounded grace period only for a result not yet confirmed.
+	if (exited && result != Completion::ConfirmedRequest && ++_attempts < 3 && GetTickCount64() < _deadline)
+		return false;
+	StopWaiting();
 	_notice = CompletionNotice(result);
 	if (result == Completion::Unreadable)
 		throw std::runtime_error("Windows color filter settings could not be read");
