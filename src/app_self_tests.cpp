@@ -1049,7 +1049,7 @@ static int TestHelpTexts()
 	                      bypass_button,    filter_choice,    filter_settings_button, saturation_report_button,
 	                      contrast_slider,  pivot_slider,     white_slider,           gamma_choice,
 	                      gamma_other,      hdr_fix_control,  curve_channel,          import_button,
-	                      export_1d_button })
+	                      export_1d_button, clamp_mode, clamp_import })
 		if (!*ui::HelpTextForRegion(control) || wcslen(ui::HelpTextForRegion(control)) > 48)
 			return 233;
 	for (int effect = effect::ContrastCurves; effect < effect::Saturation; ++effect)
@@ -1652,6 +1652,39 @@ static int TestHdrControls()
 
 // Exercise overflow with a smaller sidebar viewport, independently of the
 // current number of shipped effects. These tests never touch display colors.
+static int TestSrgbClampControls()
+{
+	const auto previous = selected_effect;
+	const auto saved = clamp_configs;
+	const auto settings_path = SettingsFilePath();
+	selected_effect = effect::SrgbClamp;
+	RefreshInterface();
+	if (EffectListForRole(selected_effect) != correction_list || EffectListRow(selected_effect) != 1 ||
+	    SendMessageW(correction_list, LB_GETCOUNT, 0, 0) != 2 ||
+	    !(GetWindowLongPtrW(clamp_mode, GWL_STYLE) & WS_VISIBLE) ||
+	    (GetWindowLongPtrW(preset_choice, GWL_STYLE) & WS_VISIBLE)) return 280;
+	if (IsWindowEnabled(clamp_mode) && NextTabStop(reset_button, false) != clamp_mode) return 283;
+	constexpr auto KEY = L"0123456789abcdef";
+	auto& config = clamp_configs[KEY];
+	config.Enabled = true;
+	config.Mode = 4;
+	config.Imported = gamut::DISPLAY_P3;
+	const auto encoded = EncodeClampSettings();
+	const auto fixture = std::filesystem::path(settings_path).parent_path() / L"srgb-settings-test.ini";
+	std::wofstream output(fixture);
+	output << encoded;
+	output.close();
+	ReadClampSettings(fixture.wstring());
+	std::filesystem::remove(fixture);
+	const auto restored = clamp_configs.find(KEY);
+	if (restored == clamp_configs.end() || !restored->second.Enabled || restored->second.Mode != 4 ||
+	    std::abs(restored->second.Imported.green.y - 0.69) > 0.000001) return 282;
+	clamp_configs = saved;
+	selected_effect = previous;
+	RefreshInterface();
+	return 0;
+}
+
 static int TestSidebarNavigation()
 {
 	RECT original {};
@@ -1723,7 +1756,7 @@ static int TestMonitorAndSidebarLayout()
 	RECT effect_bounds {};
 	GetWindowRect(effect_list, &effect_bounds);
 	if (hint.left != effect_bounds.left || hint.right != effect_bounds.right ||
-	    hint.top != effect_bounds.bottom + ScaleForDpi(6))
+	    (hint.top != effect_bounds.bottom + ScaleForDpi(6) && hint.top != effect_bounds.bottom + ScaleForDpi(18)))
 		return 223;
 	const auto geometry = CalculateMonitorGeometry(curve_canvas);
 	if (std::abs((display.top + display.bottom) - (2 * preview.top + geometry.body.bottom + geometry.foot.bottom)) > 1)
@@ -2162,7 +2195,8 @@ int RunSurfaceUiTest()
 	if (!PartialGraphMatchesFull())
 		return 260;
 	using Check = int (*)();
-	const Check checks[] { TestSidebarNavigation,
+	const Check checks[] { TestSrgbClampControls,
+		                   TestSidebarNavigation,
 		                   TestHelpTexts,
 		                   TestWindowsEffectsAndNightLight,
 		                   TestMatrixEffects,

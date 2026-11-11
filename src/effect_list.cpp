@@ -25,7 +25,7 @@ struct State
 	std::function<void(int, int)> move;
 	bool initialized = false, paused = false;
 	bool powered = true, tracking = false;
-	bool gamut_powered = true;
+	bool gamut_powered = true, clamp_powered = true;
 	int selected_role = -1;
 	bool buffering = false;
 	std::array<bool, effect::Count> enabled {};
@@ -571,15 +571,16 @@ void Attach(HWND list, std::function<void(int)> toggle, std::function<void(int, 
 }
 
 void Update(HWND list, const std::vector<int>& order, const std::array<bool, effect::Count>& enabled, bool paused,
-            int selected_role, bool powered, bool gamut_powered)
+            int selected_role, bool powered, bool gamut_powered, bool clamp_powered)
 {
 	auto state = GetListState(list);
 	if (!state)
 		return;
-	if (state->powered != powered || state->gamut_powered != gamut_powered)
+	if (state->powered != powered || state->gamut_powered != gamut_powered || state->clamp_powered != clamp_powered)
 	{
 		state->powered = powered;
 		state->gamut_powered = gamut_powered;
+		state->clamp_powered = clamp_powered;
 		InvalidateRect(list, nullptr, FALSE);
 	}
 	state->updating = true;
@@ -639,7 +640,8 @@ static bool DrawRow(const DRAWITEMSTRUCT& item)
 		return false;
 	const int effect = static_cast<int>(item.itemData);
 	const bool enabled = state->enabled[effect];
-	const bool powered = state->powered && (effect != effect::GamutExpansion || state->gamut_powered);
+	const bool powered = effect == effect::SrgbClamp ? state->clamp_powered :
+		state->powered && (effect != effect::GamutExpansion || state->gamut_powered);
 	const bool selected = (item.itemState & ODS_SELECTED) != 0;
 	const auto rect = item.rcItem;
 	auto dc = item.hDC;
@@ -668,7 +670,7 @@ static bool DrawRow(const DRAWITEMSTRUCT& item)
 	DeleteObject(brush);
 	auto font = reinterpret_cast<HFONT>(SendMessageW(list, WM_GETFONT, 0, 0));
 	auto old_font = SelectObject(dc, font);
-	SetTextColor(dc, enabled && ((effect != effect::HdrGamma && effect != effect::GamutExpansion) || powered) ? ui::THEME_TEXT : ui::THEME_MUTED);
+	SetTextColor(dc, enabled && ((effect != effect::HdrGamma && effect != effect::GamutExpansion && effect != effect::SrgbClamp) || powered) ? ui::THEME_TEXT : ui::THEME_MUTED);
 	RECT label { rect.left + ScaleForDpi(list, 29), rect.top + ScaleForDpi(list, 2), rect.right - ScaleForDpi(list, 37),
 		         rect.top + ScaleForDpi(list, 20) };
 	DrawTextW(dc, EFFECT_NAMES[effect], -1, &label, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
@@ -683,6 +685,7 @@ static bool DrawRow(const DRAWITEMSTRUCT& item)
 	DrawTextW(dc,
 	          effect == effect::HdrGamma && state->paused ? L"Paused by app"
 	          : effect == effect::GamutExpansion          ? L"Experimental / HDR"
+	          : effect == effect::SrgbClamp                ? L"Monitor correction"
 	          : effect >= effect::FirstWindows            ? L"All displays"
 	          : effect != effect::HdrGamma                ? L"Creative look"
 	                                                      : L"Monitor correction",

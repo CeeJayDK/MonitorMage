@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include "recovery_rules.h"
 #include "adjustments.h"
+#include "srgb_clamp.h"
 
 namespace live
 {
@@ -63,6 +64,8 @@ struct Settings
 	std::vector<int> Order;
 	bool ApplyInSdr = false;
 	double NightWarmth = 0; // Independent correction; survives creative bypass.
+	bool SrgbClamp = false;
+	clamp::Config Clamp;
 	int GamutExpansion = 0; // Experimental HDR-only expansion, percent of safe P3 range.
 };
 
@@ -98,6 +101,7 @@ public:
 	bool IsActive() const;
 	bool HasSameDisplayMode(const Output&) const;
 	bool IsGamutActive() const;
+	bool IsClampActive() const;
 	std::string GamutIssue() const;
 	void InheritCarryOver(const Session&);
 	void Start(const Output&, const Settings&, bool reset_to_identity = false);

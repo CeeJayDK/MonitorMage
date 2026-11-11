@@ -174,6 +174,13 @@ void CreateEditorIfNeeded()
 	effects::Attach(windows_effect_list, ToggleEffect, [](int, int) {});
 	effects::AttachHeading(corrections_heading, windows_effect_list, corrections_expanded, LayoutEditorControls);
 	effects::AttachHeading(effects_label, effect_list, effects_expanded, LayoutEditorControls);
+	clamp_mode = CreateChildControl(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, ID_CLAMP_MODE);
+	for (const auto* name : { L"Display report (EDID)", L"Display P3", L"Adobe RGB", L"sRGB", L"From ICC profile..." })
+		SendMessageW(clamp_mode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
+	clamp_import = CreateChildControl(L"BUTTON", L"Use ICC profile...", WS_TABSTOP | BS_PUSHBUTTON, ID_CLAMP_IMPORT);
+	clamp_note = CreateChildControl(L"STATIC", L"", 0, 0);
+	ui::SetHelpText(clamp_mode, L"Monitor's native gamut");
+	ui::SetHelpText(clamp_import, L"Read monitor gamut from ICC");
 	order_hint = CreateChildControl(L"STATIC", L"Drag / Alt+arrows reorder", SS_OWNERDRAW, ID_ORDER_HINT);
 	effect_title = CreateChildControl(L"STATIC", L"", 0, 0);
 	effect_description = CreateChildControl(L"STATIC", L"", 0, 0);
@@ -532,7 +539,7 @@ static void OnSliderMoved(HWND hwnd, WPARAM w_param, LPARAM l_param)
 	{
 		const auto& look = CurrentPreset(preset_role::Look).current;
 		// Profile installation is a handoff, not a per-frame operation.
-		if (slider_dragging && (look.GamutEnabled || live_session.IsGamutActive()))
+		if (slider_dragging && (look.GamutEnabled || live_session.IsGamutActive() || live_session.IsClampActive()))
 			KillTimer(hwnd, TIMER_APPLY);
 		else
 			SetTimer(hwnd, TIMER_APPLY, 100, nullptr);
@@ -851,6 +858,11 @@ static void ChangeGammaChoice(int id)
 
 static void ResetSelectedEffect()
 {
+	if (selected_effect == effect::SrgbClamp)
+	{
+		ResetClamp();
+		return;
+	}
 	if (selected_effect == effect::NightLight)
 	{
 		night_config.Strength = 35;
@@ -914,6 +926,12 @@ static void OnCommand(HWND hwnd, WPARAM w_param, LPARAM l_param)
 	const int notification = HIWORD(w_param);
 	switch (id)
 	{
+		case ID_CLAMP_MODE:
+			if (notification == CBN_SELCHANGE) ChangeClampMode();
+			break;
+		case ID_CLAMP_IMPORT:
+			ImportClampProfile();
+			break;
 		case ID_NIGHT_DISPLAY:
 			if (notification == CBN_SELCHANGE)
 				RefreshInterface();

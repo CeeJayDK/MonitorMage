@@ -25,6 +25,11 @@ bool& AdjustmentEnabled(int effect)
 
 void ToggleEffect(int effect)
 {
+	if (effect == effect::SrgbClamp)
+	{
+		ToggleClamp();
+		return;
+	}
 	if (effect == effect::ColorFilters)
 	{
 		ChangeWindowsFilter(!filter_state.on, filter_state.filter);

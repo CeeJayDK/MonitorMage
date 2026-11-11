@@ -54,6 +54,7 @@ bool PersistPresetChoices()
 	for (const auto& key : night_config.Excluded)
 		text += key + L",";
 	text += L"\r\n";
+	text += EncodeClampSettings();
 	text += L"\r\n[Effects]\r\nCorrectionFirst=" + std::wstring(correction_first ? L"1" : L"0") + L"\r\n";
 	text += L"Order=";
 	for (size_t i = 0; i < effect_order.size(); ++i)
@@ -178,6 +179,7 @@ void InitializePresets()
 	if (!render_only)
 	{
 		const auto path = SettingsFilePath();
+		ReadClampSettings(path);
 		night_config.Enabled = GetPrivateProfileIntW(L"NightLight", L"Enabled", 0, path.c_str()) == 1;
 		night_config.Scheduled = GetPrivateProfileIntW(L"NightLight", L"Scheduled", 0, path.c_str()) == 1;
 		night_config.Strength =

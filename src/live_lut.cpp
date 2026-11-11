@@ -572,6 +572,8 @@ struct Session::Impl
 	mhc::Prepared gamut_profile;
 	std::string gamut_issue;
 	int gamut_strength = -1;
+	bool sdr_clamp = false;
+	clamp::Config clamp_config;
 	ULONGLONG profile_write = 0;
 	int Finish()
 	{
@@ -616,7 +618,24 @@ bool Session::HasSameDisplayMode(const Output& output) const
 
 bool Session::IsGamutActive() const
 {
-	return IsActive() && _impl->view->shared->mhc_backend && _impl->gamut_strength > 0;
+	return IsActive() && _impl->view->shared->mhc_backend && !_impl->sdr_clamp && _impl->gamut_strength > 0;
+}
+
+bool Session::IsClampActive() const
+{
+	return IsActive() && _impl->view->shared->mhc_backend && _impl->sdr_clamp;
+}
+
+static bool SameClamp(const clamp::Config& a, const clamp::Config& b)
+{
+	return a.Mode == b.Mode && a.Imported.red.x == b.Imported.red.x && a.Imported.red.y == b.Imported.red.y &&
+	       a.Imported.green.x == b.Imported.green.x && a.Imported.green.y == b.Imported.green.y &&
+	       a.Imported.blue.x == b.Imported.blue.x && a.Imported.blue.y == b.Imported.blue.y;
+}
+
+static bool WantsMhc(const Output& output, const Settings& settings)
+{
+	return (!output.hdr && settings.SrgbClamp) || (output.hdr && !settings.Bypass && settings.GamutExpansion > 0);
 }
 
 std::string Session::GamutIssue() const
@@ -689,7 +708,9 @@ void Session::Start(const Output& requested, const Settings& settings, bool rese
 		}
 	session->file = NewTempFilePath();
 	const auto recipe = RecipeFor(session->snapshot.baseline, output);
-	const bool gamut_backend = output.hdr && !settings.Bypass && settings.GamutExpansion > 0;
+	const bool gamut_backend = WantsMhc(output, settings);
+	session->sdr_clamp = !output.hdr && settings.SrgbClamp;
+	session->clamp_config = settings.Clamp;
 	static LONG serial = 0;
 	const auto key = std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()) + L"-" +
 	                 std::to_wstring(InterlockedIncrement(&serial));
@@ -711,7 +732,7 @@ void Session::Start(const Output& requested, const Settings& settings, bool rese
 		auto& recovery = *reinterpret_cast<mhc::Recovery*>(reinterpret_cast<unsigned char*>(session->view->shared) + sizeof(Shared));
 		try
 		{
-			session->gamut_profile = mhc::Prepare(output.name, recovery);
+			session->gamut_profile = mhc::Prepare(output.name, recovery, session->sdr_clamp ? &settings.Clamp : nullptr);
 			session->view->shared->mhc_backend = 1;
 		}
 		catch (const std::exception& error)
@@ -764,9 +785,10 @@ void Session::Update(const Output& output, const Settings& settings, bool recove
 		throw Error(Failure::Temporary, "Display mode changed; re-enable after checking the new configuration");
 	if (WaitForSingleObject(_impl->child.handle, 0) != WAIT_TIMEOUT)
 		throw std::runtime_error("Recovery helper stopped; disabling corrections");
-	if (settings.Bypass || settings.GamutExpansion == 0) _impl->gamut_issue.clear();
-	const bool gamut_backend = output.hdr && !settings.Bypass && settings.GamutExpansion > 0 && _impl->gamut_issue.empty();
-	if (gamut_backend != (_impl->view->shared->mhc_backend != 0))
+	const bool clamp_changed = !output.hdr && !SameClamp(settings.Clamp, _impl->clamp_config);
+	if (!WantsMhc(output, settings) || clamp_changed) _impl->gamut_issue.clear();
+	const bool gamut_backend = WantsMhc(output, settings) && _impl->gamut_issue.empty();
+	if (gamut_backend != (_impl->view->shared->mhc_backend != 0) || (gamut_backend && clamp_changed))
 	{
 		const int stopped = Stop(true);
 		if (stopped != 0 && stopped != 10 && stopped != 11)
@@ -785,7 +807,8 @@ void Session::Update(const Output& output, const Settings& settings, bool recove
 	if (gamut_backend)
 	{
 		const Ramp next = BuildGammaRamp(_impl->baseline, current_output, settings);
-		if (_impl->gamut_strength == settings.GamutExpansion && next == shared->last)
+		const int strength = _impl->sdr_clamp ? 100 : settings.GamutExpansion;
+		if (_impl->gamut_strength == strength && next == shared->last)
 		{
 			if (recovering_display)
 			{
@@ -798,10 +821,10 @@ void Session::Update(const Output& output, const Settings& settings, bool recove
 		auto& recovery = *reinterpret_cast<mhc::Recovery*>(reinterpret_cast<unsigned char*>(shared) + sizeof(Shared));
 		shared->candidate = next;
 		InterlockedExchange(&shared->pending, 1);
-		mhc::Apply(recovery, _impl->gamut_profile, settings.GamutExpansion, next);
+		mhc::Apply(recovery, _impl->gamut_profile, strength, next);
 		_impl->profile_write = GetTickCount64();
 		shared->last = next;
-		_impl->gamut_strength = settings.GamutExpansion;
+		_impl->gamut_strength = strength;
 		InterlockedExchange(&shared->applied, 1);
 		InterlockedExchange(&shared->pending, 0);
 		return;

@@ -24,14 +24,14 @@ public:
 		    _settings.HdrFix == settings.HdrFix && _settings.Bypass == settings.Bypass &&
 		    _settings.CorrectionFirst == settings.CorrectionFirst && _settings.ApplyInSdr == settings.ApplyInSdr &&
 		    _settings.Order == settings.Order && _settings.NightWarmth == settings.NightWarmth &&
-		    _settings.GamutExpansion == settings.GamutExpansion &&
+		    _settings.GamutExpansion == settings.GamutExpansion && _settings.SrgbClamp == settings.SrgbClamp &&
 		    _settings.Adjustments == settings.Adjustments)
 			return _result;
 		_settings = settings;
 		_hdr = output.hdr;
 		_white = output.white;
 		_valid = true;
-		_result = output.hdr && !settings.Bypass && settings.GamutExpansion > 0;
+		_result = (!output.hdr && settings.SrgbClamp) || (output.hdr && !settings.Bypass && settings.GamutExpansion > 0);
 		for (int c = 0; c < 3 && !_result; ++c)
 			for (int i = 0; i < 256; ++i)
 			{

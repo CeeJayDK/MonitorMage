@@ -281,6 +281,8 @@ void TakeScreenshot()
 		screenshot::Request request;
 		request.output = display_sources[index];
 		request.settings = CurrentSettings();
+		// Gamut compensation belongs to the physical panel, not the image file.
+		request.settings.SrgbClamp = false;
 		request.capture_sound = options.capture_sound;
 		if (!live_session.IsGamutActive()) request.settings.GamutExpansion = 0;
 		request.folder = options.folder;

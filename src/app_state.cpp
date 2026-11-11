@@ -48,7 +48,7 @@ std::vector<int> CreativeOrder()
 HWND EffectListForRole(int effect)
 {
 	return (effect == effect::ColorFilters || effect == effect::NightLight) ? windows_effect_list
-	       : effect == effect::HdrGamma                                     ? correction_list
+	       : (effect == effect::HdrGamma || effect == effect::SrgbClamp)      ? correction_list
 	                                                                        : effect_list;
 }
 
@@ -58,6 +58,8 @@ int EffectListRow(int effect)
 		return effect - effect::FirstWindows;
 	if (effect == effect::HdrGamma)
 		return 0;
+	if (effect == effect::SrgbClamp)
+		return 1;
 	const auto order = CreativeOrder();
 	return static_cast<int>(std::find(order.begin(), order.end(), effect) - order.begin());
 }

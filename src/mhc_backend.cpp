@@ -14,10 +14,15 @@ namespace mhc
 {
 namespace
 {
+COLORPROFILESUBTYPE ProfileType(const Recovery& state)
+{
+	return state.sdr ? CPST_STANDARD_DISPLAY_COLOR_MODE : CPST_EXTENDED_DISPLAY_COLOR_MODE;
+}
+
 void Check(HRESULT result)
 {
 	if (FAILED(result))
-		throw std::runtime_error("Windows could not apply gamut expansion");
+		throw std::runtime_error("Windows could not apply the color correction");
 }
 
 // Resolve optional exports only when this experimental effect is used.
@@ -32,7 +37,7 @@ struct Api
 	{
 		const auto function = module.handle ? GetProcAddress(module.handle, name) : nullptr;
 		if (!function)
-			throw std::runtime_error("Gamut expansion is not available on this Windows installation");
+			throw std::runtime_error("This color correction is not available on this Windows installation");
 		return reinterpret_cast<T>(function);
 	}
 	using Scope = HRESULT(WINAPI*)(LUID, UINT32, WCS_PROFILE_MANAGEMENT_SCOPE*);
@@ -104,10 +109,10 @@ bool SourceStillMatches(const Recovery& state)
 
 void SelectProfile(Api& api, const Recovery& state, const wchar_t* name)
 {
-	Check(api.associate(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, name, state.adapter, state.source, TRUE, TRUE));
-	Check(api.select(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, name, CPT_ICC, CPST_EXTENDED_DISPLAY_COLOR_MODE, state.adapter, state.source));
-	if (DefaultProfile(api, state, 1, CPST_EXTENDED_DISPLAY_COLOR_MODE) != name)
-		throw std::runtime_error("Windows did not confirm gamut expansion");
+	Check(api.associate(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, name, state.adapter, state.source, TRUE, !state.sdr));
+	Check(api.select(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, name, CPT_ICC, ProfileType(state), state.adapter, state.source));
+	if (DefaultProfile(api, state, 1, ProfileType(state)) != name)
+		throw std::runtime_error("Windows did not confirm the color correction");
 }
 
 void Install(Api& api, const Recovery& state, const Prepared& data, int slot,
@@ -128,9 +133,10 @@ void Install(Api& api, const Recovery& state, const Prepared& data, int slot,
 }
 }
 
-Prepared Prepare(const std::wstring& display, Recovery& state)
+Prepared Prepare(const std::wstring& display, Recovery& state, const clamp::Config* clamp)
 {
 	state.current_slot = -1;
+	state.sdr = clamp != nullptr;
 	Api api;
 	UINT32 path_count = 0, mode_count = 0;
 	if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &path_count, &mode_count))
@@ -152,9 +158,20 @@ Prepared Prepare(const std::wstring& display, Recovery& state)
 		DISPLAYCONFIG_TARGET_DEVICE_NAME target {};
 		target.header = { DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, sizeof(target), path.targetInfo.adapterId, path.targetInfo.id };
 		if (DisplayConfigGetDeviceInfo(&target.header)) throw std::runtime_error("Cannot identify the HDR display");
+		if (state.sdr)
+		{
+			struct AdvancedColor
+			{
+				DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+				UINT32 flags = 0, encoding = 0, bits = 0, mode = 0;
+			} info;
+			info.header = { static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(15), sizeof(info), path.targetInfo.adapterId, path.targetInfo.id };
+			if (DisplayConfigGetDeviceInfo(&info.header) == ERROR_SUCCESS && info.mode != 0)
+				throw std::runtime_error("sRGB clamping is paused while Windows manages this display's colors.");
+		}
 		wcscpy_s(state.monitor, target.monitorDevicePath);
 	}
-	if (found != 1) throw std::runtime_error("Experimental gamut expansion needs an HDR display outside clone mode");
+	if (found != 1) throw std::runtime_error("This color correction needs a single display or Extend mode.");
 	std::wstring monitor(state.monitor);
 	const auto first = monitor.find(L'#'), second = monitor.find(L'#', first + 1), third = monitor.find(L'#', second + 1);
 	if (first == std::wstring::npos || second == std::wstring::npos || third == std::wstring::npos)
@@ -167,16 +184,34 @@ Prepared Prepare(const std::wstring& display, Recovery& state)
 	WCS_PROFILE_MANAGEMENT_SCOPE scope {};
 	Check(api.scope(state.adapter, state.source, &scope));
 	state.original_scope = scope;
-	if (!DefaultProfile(api, state, scope, CPST_EXTENDED_DISPLAY_COLOR_MODE).empty())
+	if (!state.sdr && !DefaultProfile(api, state, scope, ProfileType(state)).empty())
 		throw std::runtime_error("Gamut expansion is paused to preserve your existing HDR calibration profile");
-	wcscpy_s(state.previous_user, DefaultProfile(api, state, 1, CPST_EXTENDED_DISPLAY_COLOR_MODE).c_str());
-	if (state.previous_user[0])
+	wcscpy_s(state.previous_user, DefaultProfile(api, state, 1, ProfileType(state)).c_str());
+	if (!state.sdr && state.previous_user[0])
 		throw std::runtime_error("Gamut expansion is paused to preserve your existing HDR calibration profile");
-	const auto baseline_name = DefaultProfile(api, state, scope, CPST_STANDARD_DISPLAY_COLOR_MODE);
+	auto baseline_name = DefaultProfile(api, state, scope, CPST_STANDARD_DISPLAY_COLOR_MODE);
+	if (state.sdr) baseline_name = L"sRGB Color Space Profile.icm";
 	if (baseline_name.empty()) throw std::runtime_error("Experimental gamut expansion needs a display color profile");
 	wchar_t directory[MAX_PATH] {};
 	size = sizeof(directory);
 	if (!api.directory(nullptr, directory, &size)) throw std::runtime_error("Cannot locate Windows color profiles");
+	if (state.sdr)
+	{
+		const auto existing = DefaultProfile(api, state, scope, CPST_STANDARD_DISPLAY_COLOR_MODE);
+		if (!existing.empty())
+		{
+			std::ifstream original(std::filesystem::path(directory) / std::filesystem::path(existing).filename(), std::ios::binary | std::ios::ate);
+			if (!original || original.tellg() < 132 || original.tellg() > 16 * 1024 * 1024)
+				throw std::runtime_error("Your current display profile could not be checked. Its settings have been kept.");
+			Bytes bytes(static_cast<size_t>(original.tellg()));
+			original.seekg(0);
+			original.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+			if (!original) throw std::runtime_error("Your current display profile could not be checked.");
+			for (const auto& tag : ReadTags(bytes))
+				if (tag.signature == MHC2)
+					throw std::runtime_error("Another hardware color profile is active. Disable its correction before using the sRGB clamp.");
+		}
+	}
 	const auto baseline_file = std::filesystem::path(directory) / std::filesystem::path(baseline_name).filename();
 	Prepared data;
 	std::ifstream input(baseline_file, std::ios::binary | std::ios::ate);
@@ -186,6 +221,34 @@ Prepared Prepare(const std::wstring& display, Recovery& state)
 	input.seekg(0);
 	input.read(reinterpret_cast<char*>(data.baseline.data()), static_cast<std::streamsize>(data.baseline.size()));
 	if (!input) throw std::runtime_error("The display color profile could not be read");
+	if (clamp)
+	{
+		gamut::Primaries panel = gamut::SRGB;
+		if (clamp->Mode == 0)
+		{
+			DWORD bytes = 0;
+			const auto parameters = key + L"\\Device Parameters";
+			if (RegGetValueW(HKEY_LOCAL_MACHINE, parameters.c_str(), L"EDID", RRF_RT_REG_BINARY, nullptr, nullptr, &bytes) || bytes > 32768)
+				throw std::runtime_error("Cannot read the display's gamut. Choose it manually or use an ICC profile.");
+			std::vector<unsigned char> edid(bytes);
+			if (RegGetValueW(HKEY_LOCAL_MACHINE, parameters.c_str(), L"EDID", RRF_RT_REG_BINARY, nullptr, edid.data(), &bytes))
+				throw std::runtime_error("Cannot read the display's gamut.");
+			// Respect a base-block EDID override, for example from monitor software.
+			std::array<unsigned char, 128> override_block {};
+			DWORD override_bytes = static_cast<DWORD>(override_block.size());
+			const auto overrides = parameters + L"\\EDID_OVERRIDE";
+			if (RegGetValueW(HKEY_LOCAL_MACHINE, overrides.c_str(), L"0", RRF_RT_REG_BINARY, nullptr,
+			                 override_block.data(), &override_bytes) == ERROR_SUCCESS && override_bytes == 128)
+				edid.assign(override_block.begin(), override_block.end());
+			panel = clamp::EdidPrimaries(edid);
+		}
+		else if (clamp->Mode == 1) panel = gamut::DISPLAY_P3;
+		else if (clamp->Mode == 2) panel = clamp::ADOBE_RGB;
+		else if (clamp->Mode == 4) panel = clamp->Imported;
+		data.clamp_matrix = clamp::SdrMatrix(panel);
+		data.minimum = 0.0;
+		data.peak = data.full_frame = 300.0; // SDR metadata only; no brightness adjustment.
+	}
 	Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
 	Check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)));
 	for (UINT a = 0;; ++a)
@@ -203,11 +266,16 @@ Prepared Prepare(const std::wstring& display, Recovery& state)
 			DXGI_OUTPUT_DESC1 desc {};
 			Check(modern->GetDesc1(&desc));
 			if (display != desc.DeviceName) continue;
-			if (desc.ColorSpace != DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
+			if (state.sdr && desc.ColorSpace != DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709)
+				throw std::runtime_error("Use ordinary SDR output for the sRGB clamp. This color mode is not yet supported.");
+			if (!state.sdr && desc.ColorSpace != DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
 				throw std::runtime_error("Gamut expansion is available when Windows HDR is on");
-			data.minimum = desc.MinLuminance;
-			data.peak = desc.MaxLuminance;
-			data.full_frame = desc.MaxFullFrameLuminance;
+			if (!state.sdr)
+			{
+				data.minimum = desc.MinLuminance;
+				data.peak = desc.MaxLuminance;
+				data.full_frame = desc.MaxFullFrameLuminance;
+			}
 		}
 	}
 	// Validate the baseline and display metadata before any system mutation.
@@ -228,7 +296,7 @@ Prepared Prepare(const std::wstring& display, Recovery& state)
 static void ApplyWithApi(Api& api, Recovery& state, const Prepared& data, int strength, const live::Ramp& ramp)
 {
 	if (strength < 0 || strength > 100) throw std::invalid_argument("Invalid gamut strength");
-	const auto current = DefaultProfile(api, state, 1, CPST_EXTENDED_DISPLAY_COLOR_MODE);
+	const auto current = DefaultProfile(api, state, 1, ProfileType(state));
 	WCS_PROFILE_MANAGEMENT_SCOPE active_scope {};
 	Check(api.scope(state.adapter, state.source, &active_scope));
 	if (state.activated && active_scope != WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER)
@@ -237,11 +305,12 @@ static void ApplyWithApi(Api& api, Recovery& state, const Prepared& data, int st
 		throw std::runtime_error("Another app changed the display color profile; its settings have been kept");
 	// The third slot is reserved for a neutral matrix during recovery.
 	const int slot = current == state.names[0] ? 1 : 0;
-	api.remove(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, state.names[slot], state.adapter, state.source, TRUE);
+	api.remove(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, state.names[slot], state.adapter, state.source, !state.sdr);
 	api.uninstall(nullptr, state.names[slot], TRUE);
 	if (current.empty() || !Owned(state, current)) Install(api, state, data, 2, gamut::IDENTITY, ramp);
 	const double maximum = gamut::MaximumWireStrength(gamut::SRGB, gamut::DISPLAY_P3, gamut::BT2020);
-	Install(api, state, data, slot, gamut::ExpansionXyz(gamut::SRGB, gamut::DISPLAY_P3, strength / 100.0 * maximum), ramp);
+	Install(api, state, data, slot, state.sdr ? data.clamp_matrix :
+		gamut::ExpansionXyz(gamut::SRGB, gamut::DISPLAY_P3, strength / 100.0 * maximum), ramp);
 	InterlockedExchange(&state.current_slot, slot);
 	SelectProfile(api, state, state.names[slot]);
 	InterlockedExchange(&state.activated, 1);
@@ -253,12 +322,12 @@ static bool ReapplyWithApi(Api& api, Recovery& state, bool force = false)
 	const LONG slot = InterlockedCompareExchange(&state.current_slot, 0, 0);
 	if (!state.prepared || slot < 0 || slot > 1)
 		throw std::runtime_error("Gamut expansion has no active profile to recover");
-	const auto current = DefaultProfile(api, state, 1, CPST_EXTENDED_DISPLAY_COLOR_MODE);
+	const auto current = DefaultProfile(api, state, 1, ProfileType(state));
 	WCS_PROFILE_MANAGEMENT_SCOPE scope {};
 	Check(api.scope(state.adapter, state.source, &scope));
 	if ((!current.empty() && !Owned(state, current)) ||
 		(scope != WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER &&
-		 !DefaultProfile(api, state, scope, CPST_EXTENDED_DISPLAY_COLOR_MODE).empty()))
+		 !DefaultProfile(api, state, scope, ProfileType(state)).empty()))
 		throw live::Error(live::Failure::ExternalChange, "Another app changed the display color profile; its settings have been kept");
 	if (!force && scope == WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER && current == state.names[slot]) return false;
 	SelectProfile(api, state, state.names[slot]);
@@ -278,7 +347,7 @@ bool Reapply(Recovery& state, bool force)
 static bool RestoreWithApi(Api& api, Recovery& state)
 {
 	if (!state.prepared) return true;
-	const auto current = DefaultProfile(api, state, 1, CPST_EXTENDED_DISPLAY_COLOR_MODE);
+	const auto current = DefaultProfile(api, state, 1, ProfileType(state));
 	WCS_PROFILE_MANAGEMENT_SCOPE active_scope {};
 	Check(api.scope(state.adapter, state.source, &active_scope));
 	const bool external = (!current.empty() && !Owned(state, current) && current != state.previous_user) ||
@@ -296,15 +365,15 @@ static bool RestoreWithApi(Api& api, Recovery& state)
 	}
 	for (const auto& name : state.names)
 	{
-		const auto removed = api.remove(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, name, state.adapter, state.source, TRUE);
-		if (FAILED(removed) && DefaultProfile(api, state, 1, CPST_EXTENDED_DISPLAY_COLOR_MODE) == name) Check(removed);
+		const auto removed = api.remove(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, name, state.adapter, state.source, !state.sdr);
+		if (FAILED(removed) && DefaultProfile(api, state, 1, ProfileType(state)) == name) Check(removed);
 		api.uninstall(nullptr, name, TRUE);
 		std::error_code ignored;
 		std::filesystem::remove(std::filesystem::path(state.folder) / name, ignored);
 	}
 	std::error_code ignored;
 	std::filesystem::remove(std::filesystem::path(state.folder), ignored);
-	if (!external && DefaultProfile(api, state, 1, CPST_EXTENDED_DISPLAY_COLOR_MODE) != state.previous_user)
+	if (!external && DefaultProfile(api, state, 1, ProfileType(state)) != state.previous_user)
 		throw std::runtime_error("Previous display color settings were not confirmed");
 	if (!external)
 	{
@@ -356,7 +425,7 @@ int SelfTest()
 	{
 		std::wstring current;
 		std::set<std::wstring> installed;
-		bool user_scope = false, fail_select = false;
+		bool user_scope = false, fail_select = false, sdr = false;
 		unsigned writes = 0, selections = 0;
 	};
 	static thread_local Fake* fake = nullptr;
@@ -368,26 +437,33 @@ int SelfTest()
 		*scope = fake->user_scope ? WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER : WCS_PROFILE_MANAGEMENT_SCOPE_SYSTEM_WIDE;
 		return S_OK;
 	};
-	api.query = [](WCS_PROFILE_MANAGEMENT_SCOPE, LUID, UINT32, COLORPROFILETYPE, COLORPROFILESUBTYPE, LPWSTR* result) -> HRESULT
+	api.query = [](WCS_PROFILE_MANAGEMENT_SCOPE, LUID, UINT32, COLORPROFILETYPE, COLORPROFILESUBTYPE type, LPWSTR* result) -> HRESULT
 	{
-		if (fake->current.empty()) { *result = nullptr; return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND); }
+		*result = nullptr;
+		if (type != (fake->sdr ? CPST_STANDARD_DISPLAY_COLOR_MODE : CPST_EXTENDED_DISPLAY_COLOR_MODE)) return E_INVALIDARG;
+		if (fake->current.empty()) return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
 		const size_t size = (fake->current.size() + 1) * sizeof(wchar_t);
 		*result = static_cast<LPWSTR>(LocalAlloc(LMEM_FIXED, size));
 		if (!*result) return E_OUTOFMEMORY;
 		memcpy(*result, fake->current.c_str(), size);
 		return S_OK;
 	};
-	api.associate = [](WCS_PROFILE_MANAGEMENT_SCOPE, PCWSTR, LUID, UINT32, BOOL, BOOL) -> HRESULT { return S_OK; };
-	api.select = [](WCS_PROFILE_MANAGEMENT_SCOPE, PCWSTR name, COLORPROFILETYPE, COLORPROFILESUBTYPE, LUID, UINT32) -> HRESULT
+	api.associate = [](WCS_PROFILE_MANAGEMENT_SCOPE, PCWSTR, LUID, UINT32, BOOL, BOOL advanced) -> HRESULT
 	{
+		return (advanced != FALSE) == !fake->sdr ? S_OK : E_INVALIDARG;
+	};
+	api.select = [](WCS_PROFILE_MANAGEMENT_SCOPE, PCWSTR name, COLORPROFILETYPE, COLORPROFILESUBTYPE type, LUID, UINT32) -> HRESULT
+	{
+		if (type != (fake->sdr ? CPST_STANDARD_DISPLAY_COLOR_MODE : CPST_EXTENDED_DISPLAY_COLOR_MODE)) return E_INVALIDARG;
 		if (fake->fail_select) return E_FAIL;
 		if (!fake->installed.count(name) && std::wstring(name) != L"Previous.icc") return E_FAIL;
 		++fake->selections;
 		fake->current = name;
 		return S_OK;
 	};
-	api.remove = [](WCS_PROFILE_MANAGEMENT_SCOPE, PCWSTR name, LUID, UINT32, BOOL) -> HRESULT
+	api.remove = [](WCS_PROFILE_MANAGEMENT_SCOPE, PCWSTR name, LUID, UINT32, BOOL advanced) -> HRESULT
 	{
+		if ((advanced != FALSE) != !fake->sdr) return E_INVALIDARG;
 		if (fake->current == name) fake->current.clear();
 		return S_OK;
 	};
@@ -418,10 +494,15 @@ int SelfTest()
 		}
 		live::Ramp ramp {};
 		for (auto& channel : ramp) for (size_t i = 0; i < 256; ++i) channel[i] = static_cast<WORD>(i * 257);
-		for (int scenario = 0; scenario < 4; ++scenario)
+		for (int test = 0; test < 8; ++test)
 		{
+			const int scenario = test % 4;
+			const bool sdr = test >= 4;
+			// The same restore/failure cases must also work for standard SDR profiles.
 			context = {};
+			context.sdr = sdr;
 			Recovery state;
+			state.sdr = sdr;
 			wchar_t temp[MAX_PATH] {};
 			GetTempPathW(MAX_PATH, temp);
 			const auto folder = std::filesystem::path(temp) / (L"MonitorMage-mhc-test-" + std::to_wstring(GetCurrentProcessId()));

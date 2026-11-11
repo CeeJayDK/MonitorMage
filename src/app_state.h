@@ -41,6 +41,7 @@
 #include "app_version.h"
 #include "app_settings.h"
 #include "night_outputs.h"
+#include <map>
 #include <array>
 #include <chrono>
 #include <windowsx.h>
@@ -71,6 +72,7 @@ constexpr int ID_SETTINGS_PAGE = 125, ID_FONT_CHOICE = 126, ID_CURVE_CHANNEL = 1
 constexpr int ID_TOGGLE_WINDOWS_HDR = 130;
 constexpr int ID_MONITOR_STATUS = 131;
 constexpr int ID_OUTPUT_INFO = 139;
+constexpr int ID_CLAMP_MODE = 173, ID_CLAMP_IMPORT = 174;
 constexpr int ID_COLOR_FILTER_CHOICE = 142, ID_COLOR_FILTER_SETTINGS = 143;
 constexpr UINT_PTR TIMER_COLOR_FILTER = 907;
 constexpr UINT_PTR TIMER_NIGHT = 908;
@@ -125,6 +127,17 @@ inline HWND screenshot_settings_button;
 inline HWND filter_choice, filter_settings_button, correction_note;
 inline windows_controls::State filter_state;
 inline night::Settings night_config;
+inline std::map<std::wstring, clamp::Config> clamp_configs;
+inline HWND clamp_mode, clamp_import, clamp_note;
+clamp::Config ClampForOutput(const live::Output&);
+void ToggleClamp();
+void ChangeClampMode();
+void ImportClampProfile();
+void RefreshClampControls();
+void LayoutClampControls();
+void ResetClamp();
+std::wstring EncodeClampSettings();
+void ReadClampSettings(const std::wstring&);
 inline night::Outputs night_outputs;
 inline double night_level = 0;
 inline std::wstring night_message;

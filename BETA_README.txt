@@ -1,5 +1,5 @@
 MonitorMage - Read me
-Development build 0.119.0 - collapsible effects sidebar
+Development build 0.120.0 - experimental sRGB clamp
 
 MonitorMage changes the colors and brightness of your screen. It stays near
 the Windows clock so you can leave your chosen look on while using other apps.
@@ -211,3 +211,32 @@ EFFECTS SIDEBAR
 Click Corrections or Effects to fold or unfold the list. If a list is too long,
 use its small up/down bars or your mouse wheel. The arrow keys also keep the
 selected effect in view. Folding a list does not turn its adjustments off.
+
+SRGB CLAMP (EXPERIMENTAL)
+
+Use this when ordinary pictures and games look too colorful on a wide-gamut
+monitor. It makes that display behave more like an sRGB screen.
+
+1. Use one display, or choose Extend in Windows. Cloned displays are not yet
+   supported by this correction.
+2. In the editor, choose the display below the graph. Turn Windows HDR off.
+3. Select sRGB clamp under Corrections. Start with Display report (EDID).
+4. Use your monitor's native color mode, then turn the correction on.
+5. If its reported gamut is wrong, choose a matching gamut or use a measured
+   RGB matrix ICC profile for that monitor. ICC import reads its color range;
+   it does not import its gamma or white-balance calibration. An ICC profile
+   is a file describing a monitor's colors.
+
+Do not also enable an sRGB clamp in another tool or in the monitor itself.
+Display P3 and Adobe RGB are manual choices, not measurements of your screen.
+This first version uses the existing white balance and gamma adjustment.
+It pauses in HDR or automatically managed color modes and preserves another
+active hardware calibration profile instead of replacing it.
+
+These settings are remembered for the selected display, outside shared looks.
+Bypass look keeps the correction; master power turns it off. Turning it off
+or exiting restores the previous profile and gamma adjustment. Screenshots
+keep their image colors; the panel's gamut compensation is not baked in.
+
+While a hardware color profile is active, slider changes apply when released.
+The graph still previews the change while dragging.

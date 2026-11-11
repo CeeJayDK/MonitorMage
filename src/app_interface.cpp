@@ -21,7 +21,7 @@ std::vector<HWND> TabStopControls()
 		order.insert(order.end(), { contrast_slider, pivot_slider, white_slider,
 		                            gamma_position == 0 ? gamma_choice : gamma_other, hdr_fix_control });
 		order.insert(order.end(), adjustment_sliders.begin(), adjustment_sliders.end());
-		order.insert(order.end(), { curve_channel, import_button, export_1d_button });
+		order.insert(order.end(), { curve_channel, import_button, export_1d_button, clamp_mode, clamp_import });
 		if (selected_effect == effect::ColorFilters)
 			order.insert(order.end(), { filter_choice, filter_settings_button });
 		if (selected_effect == effect::NightLight)
@@ -200,8 +200,10 @@ static void RefreshEffectLists(int source_index, bool valid)
 		profile_action != applications::Action::Disable && valid && display_sources[source_index].hdr &&
 		live_session.GamutIssue().empty();
 	effects::Update(effect_list, CreativeOrder(), enabled, false, selected_effect, corrections_requested, gamut_powered);
-	effects::Update(correction_list, { 1 }, enabled, profile_action == applications::Action::PauseHdr, selected_effect,
-	                correction_powered);
+	enabled[effect::SrgbClamp] = valid && ClampForOutput(display_sources[source_index]).Enabled;
+	const bool clamp_powered = corrections_requested && live_session.IsClampActive() && !power_suspended && !hdr_pending;
+	effects::Update(correction_list, { effect::HdrGamma, effect::SrgbClamp }, enabled, profile_action == applications::Action::PauseHdr, selected_effect,
+	                correction_powered, true, clamp_powered);
 	const bool night_powered =
 		corrections_requested && night_level > 0 && !power_suspended && !hdr_pending &&
 		profile_action != applications::Action::Disable &&
@@ -219,6 +221,7 @@ static void RefreshEffectLists(int source_index, bool valid)
 	                 selected_effect == effect::ColorFilters ? true
 	                 : selected_effect == effect::NightLight ? night_powered
 	                 : selected_effect == effect::HdrGamma   ? correction_powered
+	                 : selected_effect == effect::SrgbClamp ? clamp_powered
 	                 : selected_effect == effect::GamutExpansion ? gamut_powered
 	                                                         : corrections_requested);
 	SetControlVisible(selected_effect_toggle, !settings_page);
@@ -254,6 +257,8 @@ static void RefreshEffectDescription()
 		SetTextIfChanged(
 			effect_description,
 			L"Windows color filters apply to all displays for your account. They stay on when MonitorMage is off or closed.");
+	if (selected_effect == effect::SrgbClamp)
+		SetTextIfChanged(effect_description, L"Keep ordinary colors natural on a wide-gamut monitor. Choose the gamut your monitor uses. Applies to this display in SDR mode.");
 	if (selected_effect == effect::GamutExpansion)
 		SetTextIfChanged(effect_description,
 			L"Experimental: richer colors on the selected HDR display. Affects all content. 0% leaves colors unchanged. Release the slider to apply. Paused in SDR.");
@@ -378,6 +383,7 @@ static void ShowControlsForCurrentPage()
 	SetControlVisible(windows_effect_list, corrections_expanded);
 	SetControlVisible(effect_list, effects_expanded);
 	SetControlVisible(order_hint, effects_expanded);
+	RefreshClampControls();
 	SetControlVisible(preset_label, false);
 	SetControlVisible(effect_title, !settings_page);
 	SetControlVisible(effect_description, !settings_page);
@@ -390,7 +396,7 @@ static void ShowControlsForCurrentPage()
 	for (HWND control :
 	     { preset_choice, autosave_control, save_preset_button, save_as_button, export_button, revert_preset_button })
 		SetControlVisible(control, settings_page || selected_effect < effect::FirstWindows ||
-		                               selected_effect >= effect::Saturation);
+		                               (selected_effect >= effect::Saturation && selected_effect != effect::SrgbClamp));
 	SetControlVisible(version_label, settings_page);
 	SetControlVisible(startup_control, settings_page);
 	SetControlVisible(start_minimized_control, settings_page);
@@ -536,6 +542,11 @@ static std::wstring BuildStatusText(bool applying)
 		status_error = true;
 	}
 	const auto gamut_issue = live_session.GamutIssue();
+	if (!render_only && !gamut_issue.empty() && CurrentSettings().SrgbClamp && !live_output.hdr)
+	{
+		status_text = L"sRGB clamp is paused. " + ui::messages::FriendlyError(gamut_issue);
+		status_error = true;
+	}
 	if (!render_only && !gamut_issue.empty() && CurrentSettings().GamutExpansion > 0 && !IsLookBypassed())
 	{
 		status_text = L"Gamut expansion is paused. " + ui::messages::FriendlyError(gamut_issue);
@@ -763,15 +774,17 @@ void LayoutEditorControls()
 		                ScaleForDpi(SIDEBAR_WIDTH) - offset.x, ScaleForDpi(y + height) - offset.y };
 		effects::Layout(list, viewport, visible);
 	};
-	place_list(correction_list, 36, 36, corrections_expanded);
+	place_list(correction_list, 36, 72, corrections_expanded);
 	const int personal_height = std::min(std::max(2, static_cast<int>(SendMessageW(windows_effect_list, LB_GETCOUNT, 0, 0))) *
-	                                     effects::ROW_HEIGHT, CLIENT_HEIGHT / 3 - 72);
-	place_list(windows_effect_list, 72, personal_height, corrections_expanded);
-	const int heading_top = corrections_expanded ? 72 + personal_height : 36;
+	                                     effects::ROW_HEIGHT, CLIENT_HEIGHT / 3 - 108);
+	place_list(windows_effect_list, 108, personal_height, corrections_expanded);
+	const int heading_top = corrections_expanded ? 108 + personal_height : 36;
 	PlaceControl(effects_label, 0, heading_top, SIDEBAR_WIDTH, 36);
 	const int list_top = heading_top + 36;
 	const int available = CLIENT_HEIGHT - list_top - 24;
-	const int effect_height = std::min(static_cast<int>(CreativeOrder().size()) * effects::ROW_HEIGHT, available);
+	const int wanted_height = static_cast<int>(CreativeOrder().size()) * effects::ROW_HEIGHT;
+	const int effect_height = wanted_height <= available ? wanted_height :
+		std::max(1, (available - 24) / effects::ROW_HEIGHT) * effects::ROW_HEIGHT + 24;
 	place_list(effect_list, list_top, effect_height, effects_expanded);
 	PlaceControl(order_hint, 0, list_top + effect_height + 6, SIDEBAR_WIDTH, 18);
 	PlaceControl(test_note, 20, settings_page ? 480 : 500, 180, settings_page ? 82 : 62);
@@ -808,6 +821,7 @@ void LayoutEditorControls()
 	     { night_schedule, night_start, night_end, night_start_label, night_end_label, night_include, night_display })
 		SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font), TRUE);
 	SendMessageW(order_hint, WM_SETFONT, reinterpret_cast<WPARAM>(hint_font ? hint_font : ui_font), TRUE);
+	LayoutClampControls();
 	ui::RefreshCaptionFont(main_window);
 	RefreshPresetChoice();
 	RefreshInterface();

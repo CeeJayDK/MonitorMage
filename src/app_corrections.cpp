@@ -106,6 +106,7 @@ static bool LutProcessingActive()
 		return cache.IsProcessing(false, live_output, {});
 	auto settings = CurrentSettings();
 	if (!live_session.IsGamutActive()) settings.GamutExpansion = 0;
+	if (!live_session.IsClampActive()) settings.SrgbClamp = false;
 	return cache.IsProcessing(true, live_output, settings);
 }
 
@@ -170,6 +171,8 @@ live::Settings CurrentSettings()
 	                    : source_index >= 0 && static_cast<size_t>(source_index) < display_sources.size()
 	                        ? display_sources[source_index]
 	                        : Source {};
+	settings.Clamp = ClampForOutput(output);
+	settings.SrgbClamp = settings.Clamp.Enabled;
 	if (night::IsDisplayIncluded(night_config, output.identity))
 		settings.NightWarmth = night_level;
 	return settings;

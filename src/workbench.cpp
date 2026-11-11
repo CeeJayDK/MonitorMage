@@ -161,6 +161,7 @@ static std::optional<StartupOptions> ReadStartupOptions(int argument_count, LPWS
 	const bool render =
 		(arguments && argument_count == 3 &&
 	     (std::wstring(arguments[1]) == L"--render-small" || std::wstring(arguments[1]) == L"--render-small-profiles" ||
+	      std::wstring(arguments[1]) == L"--render-srgb-clamp" ||
 	      std::wstring(arguments[1]) == L"--render-sidebar" ||
 	      std::wstring(arguments[1]) == L"--render-sidebar-collapsed" ||
 	      std::wstring(arguments[1]) == L"--render-mixer" || std::wstring(arguments[1]) == L"--render-gamut")) ||
@@ -639,6 +640,11 @@ static HWND PrepareRenderScene(const StartupOptions& options)
 		target = PreviewScreenshotSettings();
 		if (!target)
 			return nullptr;
+	}
+	if (options.render_mode == L"--render-srgb-clamp")
+	{
+		selected_effect = effect::SrgbClamp;
+		RefreshInterface();
 	}
 	if (options.render_mode == L"--render-sidebar")
 	{

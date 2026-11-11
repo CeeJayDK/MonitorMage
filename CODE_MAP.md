@@ -41,7 +41,7 @@ it does not embed a physical monitor's calibration or its own picture settings.
   baselines across desktop/game modes, and owns the existing recovery guardian.
 - `ramp_writer.h` implements the native gamma writer's readback/ownership state
   machine. Tests inject driver rejection, neutral resets and failed readbacks.
-- `mhc_backend.cpp` handles the experimental gamut profile. Recovery can check the
+- `mhc_backend.cpp` handles experimental HDR gamut and SDR clamp profiles. Recovery can check the
   selected profile without writing it again, or reselect an owned installed
   profile after a real fullscreen/wake event. It never replaces a foreign profile.
 - `tests/display_recovery_tests.cpp`, the live tests, MHC fake-API checks and hidden
@@ -291,6 +291,7 @@ User settings live in `MonitorMage.ini`, next to the program.
 | File | Job |
 |---|---|
 | `ui_theme.cpp` | Custom title bar and dark controls: `HandleThemeMessage`, `HandleCustomDraw` |
+| `app_clamp.cpp` | Per-display sRGB clamp controls, ICC gamut import and settings |
 | `effect_list.cpp` | The effect list, with its on/off toggles, drag to reorder, collapsible headings and themed overflow arrows |
 | `tray_popup.cpp` | The themed tray menu |
 | `profile_editor.cpp` | The application profiles window |

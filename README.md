@@ -161,6 +161,14 @@ Folding a list keeps its adjustments running. If the list has more rows than the
 allows, use the small up/down bars or the mouse wheel. Arrow-key navigation also
 keeps the selected effect in view.
 
+## Experimental sRGB clamp (development build)
+
+Version 0.120.0 adds **sRGB clamp** under Corrections. It keeps ordinary colors
+natural on a wide-gamut display in SDR mode. Choose the display, then use its
+reported gamut, a manual gamut, or a matrix ICC profile. Its settings stay with
+that display, outside shared looks. It currently needs a single display or
+Extend mode and pauses in HDR. Physical display comparisons are still needed.
+
 ## Build from source
 
 See [BUILDING.md](BUILDING.md) for the build requirements and commands.
