@@ -7,6 +7,7 @@
 #include "recovery_rules.h"
 #include "adjustments.h"
 #include "srgb_clamp.h"
+#include "profile_timing.h"
 
 namespace live
 {
@@ -92,6 +93,7 @@ class Session
 	Output _previous_output;
 	bool _check_carry_over = false;
 	ModeCalibrations _modes;
+	ProfileTiming _last_stop_timing;
 	std::unique_ptr<Ramp> _pending_carry;
 
 public:
@@ -109,6 +111,7 @@ public:
 	void Start(const Output&, const Settings&, bool reset_to_identity = false);
 	void Update(const Output&, const Settings&, bool recovering_display = false, bool force_profile = false);
 	ULONGLONG LastProfileWrite() const;
+	ProfileTiming LastStopTiming() const { return _last_stop_timing; }
 	// 0 restored, 10 external calibration preserved, 11 mode changed.
 	// wait=false requests restoration without blocking; STOP_PENDING means
 	// the same helper still owns the display and must be checked again.

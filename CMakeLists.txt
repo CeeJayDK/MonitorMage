@@ -269,3 +269,13 @@ if(MSVC)
 endif()
 
 add_test(NAME asynchronous-profile-stop COMMAND LutWorkbench --self-test-async-stop)
+
+add_executable(MonitorMageProfileBenchmark tools/profile_benchmark.cpp src/live_lut.cpp src/mhc_backend.cpp)
+target_compile_features(MonitorMageProfileBenchmark PRIVATE cxx_std_17)
+target_include_directories(MonitorMageProfileBenchmark PRIVATE src)
+target_compile_definitions(MonitorMageProfileBenchmark PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+target_link_libraries(MonitorMageProfileBenchmark PRIVATE user32 gdi32 dxgi advapi32)
+if(MSVC)
+  set_property(TARGET MonitorMageProfileBenchmark PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_compile_options(MonitorMageProfileBenchmark PRIVATE /W4 /permissive- /utf-8)
+endif()

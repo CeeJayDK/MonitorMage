@@ -347,32 +347,47 @@ bool Reapply(Recovery& state, bool force)
 static bool RestoreWithApi(Api& api, Recovery& state)
 {
 	if (!state.prepared) return true;
+	ULONGLONG tick = GetTickCount64();
 	const auto current = DefaultProfile(api, state, 1, ProfileType(state));
 	WCS_PROFILE_MANAGEMENT_SCOPE active_scope {};
 	Check(api.scope(state.adapter, state.source, &active_scope));
+	state.timing.setup_ms += GetTickCount64() - tick;
 	const bool external = (!current.empty() && !Owned(state, current) && current != state.previous_user) ||
 		(state.activated && active_scope != WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER);
 	if (!external)
 	{
 		if (Owned(state, current))
 		{
+			tick = GetTickCount64();
 			SelectProfile(api, state, state.names[2]);
+			state.timing.neutral_ms += GetTickCount64() - tick;
+			tick = GetTickCount64();
 			Sleep(100); // One bounded handoff; never idle polling.
+			state.timing.hold_ms += GetTickCount64() - tick;
 		}
+		tick = GetTickCount64();
 		if (state.original_scope != 1 && !api.use_user(state.driver, CLASS_MONITOR, FALSE))
 			throw std::runtime_error("Cannot restore the previous display color settings");
+		state.timing.preference_ms += GetTickCount64() - tick;
+		tick = GetTickCount64();
 		if (state.previous_user[0]) SelectProfile(api, state, state.previous_user);
+		state.timing.original_ms += GetTickCount64() - tick;
 	}
 	for (const auto& name : state.names)
 	{
+		tick = GetTickCount64();
 		const auto removed = api.remove(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, name, state.adapter, state.source, !state.sdr);
 		if (FAILED(removed) && DefaultProfile(api, state, 1, ProfileType(state)) == name) Check(removed);
+		state.timing.remove_ms += GetTickCount64() - tick;
+		tick = GetTickCount64();
 		api.uninstall(nullptr, name, TRUE);
+		state.timing.uninstall_ms += GetTickCount64() - tick;
 		std::error_code ignored;
 		std::filesystem::remove(std::filesystem::path(state.folder) / name, ignored);
 	}
 	std::error_code ignored;
 	std::filesystem::remove(std::filesystem::path(state.folder), ignored);
+	tick = GetTickCount64();
 	if (!external && DefaultProfile(api, state, 1, ProfileType(state)) != state.previous_user)
 		throw std::runtime_error("Previous display color settings were not confirmed");
 	if (!external)
@@ -381,6 +396,7 @@ static bool RestoreWithApi(Api& api, Recovery& state)
 		if (static_cast<DWORD>(active_scope) != state.original_scope)
 			throw std::runtime_error("Previous display color settings were not confirmed");
 	}
+	state.timing.verify_ms += GetTickCount64() - tick;
 	InterlockedExchange(&state.prepared, 0);
 	return !external;
 }

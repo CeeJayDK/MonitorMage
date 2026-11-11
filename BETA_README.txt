@@ -1,5 +1,5 @@
 MonitorMage - Read me
-Development build 0.121.0 - responsive sRGB switching
+Development build 0.122.0 - shorter color restoration wait
 
 MonitorMage changes the colors and brightness of your screen. It stays near
 the Windows clock so you can leave your chosen look on while using other apps.

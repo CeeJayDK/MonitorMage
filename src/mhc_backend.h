@@ -4,6 +4,7 @@
 #include "recovery_rules.h"
 #include "mhc_profile.h"
 #include "srgb_clamp.h"
+#include "profile_timing.h"
 
 namespace mhc
 {
@@ -17,6 +18,7 @@ struct Recovery
 	bool sdr = false;
 	wchar_t driver[256] {}, monitor[512] {}, previous_user[260] {};
 	wchar_t names[3][128] {}, folder[MAX_PATH] {};
+	live::ProfileTiming timing;
 	volatile LONG prepared = 0;
 	volatile LONG activated = 0;
 	volatile LONG current_slot = -1;

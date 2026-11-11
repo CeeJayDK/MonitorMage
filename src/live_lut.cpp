@@ -250,23 +250,36 @@ int RestoreSnapshot(const Snapshot& snapshot, Shared* shared)
 	if (shared->mhc_backend)
 	{
 		auto& recovery = *reinterpret_cast<mhc::Recovery*>(reinterpret_cast<unsigned char*>(shared) + sizeof(Shared));
-		if (!mhc::Restore(recovery)) return 10;
+		const auto profile_begin = GetTickCount64();
+		const bool owned = mhc::Restore(recovery);
+		recovery.timing.profile_ms = GetTickCount64() - profile_begin;
+		if (!owned) return 10;
+		const auto gamma_begin = GetTickCount64();
 		const auto output = FindOutputForSnapshot(snapshot);
 		if (output.name.empty()) return 11;
 		DC dc(output.name);
 		if (!dc.handle) return 12;
 		// Association changes can trigger a delayed Windows calibration reload.
 		// Observe only the bounded restoration interval, never the idle session.
-		for (int attempt = 0; attempt < 20; ++attempt)
+		// Measure elapsed time, including the driver calls. Twenty sleeps added
+		// their cost on top of the intended one-second observation interval.
+		constexpr ULONGLONG OBSERVE_MS = 1000;
+		constexpr ULONGLONG CHECK_MS = 50;
+		const auto deadline = GetTickCount64() + OBSERVE_MS;
+		for (;;)
 		{
 			Ramp current {};
 			if (!GetDeviceGammaRamp(dc.handle, &current)) return 12;
 			if (MaxRampDifference(current, snapshot.baseline) > 2)
 				SetDeviceGammaRamp(dc.handle, const_cast<Ramp*>(&snapshot.baseline));
-			Sleep(50);
+			const auto now = GetTickCount64();
+			if (now >= deadline) break;
+			Sleep(static_cast<DWORD>(std::min(CHECK_MS, deadline - now)));
 		}
 		Ramp current {};
-		return GetDeviceGammaRamp(dc.handle, &current) && MaxRampDifference(current, snapshot.baseline) <= 2 ? 0 : 14;
+		const int code = GetDeviceGammaRamp(dc.handle, &current) && MaxRampDifference(current, snapshot.baseline) <= 2 ? 0 : 14;
+		recovery.timing.gamma_ms = GetTickCount64() - gamma_begin;
+		return code;
 	}
 	if (InterlockedCompareExchange(&shared->applied, 0, 0) == 0 &&
 	    InterlockedCompareExchange(&shared->pending, 0, 0) == 0)
@@ -872,6 +885,9 @@ int Session::Stop(bool retain_modes, bool wait)
 	const int code = _impl->Finish(wait);
 	if (code == STOP_PENDING) return code;
 	retain_modes = _impl->keep_modes;
+	_last_stop_timing = {};
+	if (_impl->view && _impl->view->shared && _impl->view->shared->mhc_backend)
+		_last_stop_timing = reinterpret_cast<mhc::Recovery*>(reinterpret_cast<unsigned char*>(_impl->view->shared) + sizeof(Shared))->timing;
 	if ((code == 0 || code == 10) && !diagnostics_enabled)
 		RemoveSessionLogs(_impl->file);
 	if ((code == 11 || RetryableRestoration(code)) && _impl->view && _impl->view->shared &&
