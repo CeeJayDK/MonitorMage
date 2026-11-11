@@ -44,6 +44,8 @@ it does not embed a physical monitor's calibration or its own picture settings.
 - `mhc_backend.cpp` handles experimental HDR gamut and SDR clamp profiles. Recovery can check the
   selected profile without writing it again, or reselect an owned installed
   profile after a real fullscreen/wake event. It never replaces a foreign profile.
+- `app_clamp.cpp` waits for restoration with a finite completion timer. The editor
+  keeps responding and new writes wait for the old recovery helper to finish.
 - `tests/display_recovery_tests.cpp`, the live tests, MHC fake-API checks and hidden
   window power tests run without changing real displays. `RECOVERY_TESTS.txt`
   records the remaining hands-on checks.

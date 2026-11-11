@@ -1249,6 +1249,9 @@ static void OnTimer(HWND hwnd, WPARAM timer)
 {
 	switch (timer)
 	{
+		case TIMER_PROFILE_STOP:
+			PollProfileStop();
+			break;
 		case TIMER_NIGHT:
 			KillTimer(hwnd, TIMER_NIGHT);
 			ApplyLiveCorrections();
@@ -1313,6 +1316,8 @@ static void OnPowerEvent(HWND hwnd, WPARAM w_param)
 static void OnDestroy(HWND hwnd)
 {
 	is_closing = true;
+	KillTimer(hwnd, TIMER_PROFILE_STOP);
+	profile_stop_deadline = 0;
 	KillTimer(hwnd, TIMER_FULLSCREEN);
 	KillTimer(hwnd, TIMER_MATRIX_RECOVERY);
 	// Request matrix restoration before waiting on independent LUT helpers.

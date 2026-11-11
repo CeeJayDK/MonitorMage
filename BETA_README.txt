@@ -1,5 +1,5 @@
 MonitorMage - Read me
-Development build 0.120.0 - experimental sRGB clamp
+Development build 0.121.0 - responsive sRGB switching
 
 MonitorMage changes the colors and brightness of your screen. It stays near
 the Windows clock so you can leave your chosen look on while using other apps.
@@ -240,3 +240,6 @@ keep their image colors; the panel's gamut compensation is not baked in.
 
 While a hardware color profile is active, slider changes apply when released.
 The graph still previews the change while dragging.
+
+Turning the sRGB clamp or master power off now leaves the editor responsive
+while Windows finishes restoring and checking your previous colors.

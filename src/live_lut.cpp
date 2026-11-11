@@ -568,20 +568,24 @@ struct Session::Impl
 	std::shared_ptr<WriterLease> lease;
 	std::unique_ptr<View> view;
 	std::wstring file;
-	bool running = false, finishing = false;
+	bool running = false, finishing = false, keep_modes = true;
 	mhc::Prepared gamut_profile;
 	std::string gamut_issue;
 	int gamut_strength = -1;
 	bool sdr_clamp = false;
 	clamp::Config clamp_config;
 	ULONGLONG profile_write = 0;
-	int Finish()
+	int Finish(bool wait = true)
 	{
 		if (!running)
 			return 0;
-		finishing = true;
-		SetEvent(done.handle);
-		const DWORD waited = WaitForSingleObject(child.handle, 5000);
+		if (!finishing)
+		{
+			finishing = true;
+			SetEvent(done.handle);
+		}
+		const DWORD waited = WaitForSingleObject(child.handle, wait ? 5000 : 0);
+		if (!wait && waited == WAIT_TIMEOUT) return STOP_PENDING;
 		DWORD code = 15;
 		GetExitCodeProcess(child.handle, &code);
 		if (waited != WAIT_OBJECT_0)
@@ -609,6 +613,11 @@ Session::~Session() = default;
 bool Session::IsActive() const
 {
 	return _impl && _impl->running && !_impl->finishing;
+}
+
+bool Session::IsStopping() const
+{
+	return _impl && _impl->running && _impl->finishing;
 }
 
 bool Session::HasSameDisplayMode(const Output& output) const
@@ -852,14 +861,17 @@ void Session::Update(const Output& output, const Settings& settings, bool recove
 		<< " readback_max_error=" << MaxRampDifference(current, next) << '\n';
 }
 
-int Session::Stop(bool retain_modes)
+int Session::Stop(bool retain_modes, bool wait)
 {
 	if (!_impl)
 	{
 		if (!retain_modes) _modes.Clear();
 		return 0;
 	}
-	const int code = _impl->Finish();
+	_impl->keep_modes = _impl->keep_modes && retain_modes;
+	const int code = _impl->Finish(wait);
+	if (code == STOP_PENDING) return code;
+	retain_modes = _impl->keep_modes;
 	if ((code == 0 || code == 10) && !diagnostics_enabled)
 		RemoveSessionLogs(_impl->file);
 	if ((code == 11 || RetryableRestoration(code)) && _impl->view && _impl->view->shared &&
@@ -882,7 +894,7 @@ int Session::Stop(bool retain_modes)
 }
 
 int RunRecoveryGuardian(const wchar_t* file, DWORD parent_id, const wchar_t* ready_name, const wchar_t* done_name,
-                        const wchar_t* map_name, bool probe)
+                        const wchar_t* map_name, bool probe, unsigned probe_delay)
 {
 	try
 	{
@@ -900,6 +912,7 @@ int RunRecoveryGuardian(const wchar_t* file, DWORD parent_id, const wchar_t* rea
 		HANDLE wait[] = { parent.handle, done.handle };
 		if (WaitForMultipleObjects(2, wait, FALSE, INFINITE) == WAIT_FAILED)
 			return 17;
+		if (probe && probe_delay) Sleep(probe_delay);
 		const int code = probe ? 0 : RestoreSnapshot(snapshot, view.shared);
 		const std::wstring result_file = std::wstring(file) + L".result.txt";
 		std::ofstream log(result_file);
@@ -911,6 +924,63 @@ int RunRecoveryGuardian(const wchar_t* file, DWORD parent_id, const wchar_t* rea
 	{
 		return 18;
 	}
+}
+
+int Session::AsyncStopSelfTest(const wchar_t* executable)
+{
+	try
+	{
+		Session session;
+		session._modes.Remember(L"test-mode", IdentityRamp(), IdentityRamp());
+		session._impl = std::make_unique<Impl>();
+		auto& impl = *session._impl;
+		const auto token = std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
+		const auto ready_name = L"Local\\MonitorMageStopReady-" + token;
+		const auto done_name = L"Local\\MonitorMageStopDone-" + token;
+		const auto map_name = L"Local\\MonitorMageStopMap-" + token;
+		impl.file = NewTempFilePath();
+		impl.ready.handle = CreateEventW(nullptr, TRUE, FALSE, ready_name.c_str());
+		impl.done.handle = CreateEventW(nullptr, TRUE, FALSE, done_name.c_str());
+		impl.mapping.handle = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Shared), map_name.c_str());
+		if (!impl.ready.handle || !impl.done.handle || !impl.mapping.handle) return 1;
+		impl.view = std::make_unique<View>(impl.mapping.handle);
+		if (!impl.view->shared) return 1;
+		Snapshot snapshot;
+		wcscpy_s(snapshot.source, L"probe-source");
+		wcscpy_s(snapshot.identity, L"probe-identity");
+		snapshot.baseline = IdentityRamp();
+		WriteRecoveryData(*impl.view->shared, snapshot, RecipeFor(snapshot.baseline, {}));
+		auto command = QuoteArgument(executable) + L" --live-guard-slow-probe " + QuoteArgument(impl.file) + L" " +
+			std::to_wstring(GetCurrentProcessId()) + L" " + QuoteArgument(ready_name) + L" " + QuoteArgument(done_name) + L" " + QuoteArgument(map_name);
+		STARTUPINFOW startup {};
+		startup.cb = sizeof(startup);
+		startup.dwFlags = STARTF_FORCEOFFFEEDBACK;
+		PROCESS_INFORMATION process {};
+		if (!CreateProcessW(executable, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) return 2;
+		impl.child.handle = process.hProcess;
+		CloseHandle(process.hThread);
+		impl.running = true;
+		HANDLE ready[] { impl.ready.handle, impl.child.handle };
+		if (WaitForMultipleObjects(2, ready, FALSE, 5000) != WAIT_OBJECT_0) return 3;
+		const auto begin = GetTickCount64();
+		if (session.Stop(true, false) != STOP_PENDING || GetTickCount64() - begin >= 200 ||
+		    !session.IsStopping() || session.IsActive()) return 4;
+		// An explicit off request during restoration must discard mode caches,
+		// even when a later completion check asks to retain them.
+		if (session.Stop(false, false) != STOP_PENDING) return 5;
+		bool start_blocked = false;
+		try { session.Start({}, {}); }
+		catch (const std::runtime_error& error)
+		{
+			start_blocked = std::string(error.what()) == "The previous correction or its restoration is still running";
+		}
+		if (!start_blocked) return 10;
+		if (WaitForSingleObject(impl.child.handle, 2000) != WAIT_OBJECT_0) return 6;
+		if (session.Stop(true, false) != 0 || session.IsStopping() || session.IsActive()) return 7;
+		if (session._modes.Find(L"test-mode")) return 11;
+		return session.Stop() == 0 ? 0 : 8;
+	}
+	catch (...) { return 9; }
 }
 
 int WriterLeaseSelfTest()

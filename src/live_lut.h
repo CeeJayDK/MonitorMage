@@ -11,6 +11,7 @@
 namespace live
 {
 enum class Failure { Temporary, Rejected, ExternalChange };
+inline constexpr int STOP_PENDING = 19;
 inline bool RetryableRestoration(int code) { return code >= 12 && code <= 14; }
 class Error : public std::runtime_error
 {
@@ -99,6 +100,7 @@ public:
 	Session(const Session&) = delete;
 	Session& operator=(const Session&) = delete;
 	bool IsActive() const;
+	bool IsStopping() const;
 	bool HasSameDisplayMode(const Output&) const;
 	bool IsGamutActive() const;
 	bool IsClampActive() const;
@@ -108,11 +110,14 @@ public:
 	void Update(const Output&, const Settings&, bool recovering_display = false, bool force_profile = false);
 	ULONGLONG LastProfileWrite() const;
 	// 0 restored, 10 external calibration preserved, 11 mode changed.
-	int Stop(bool retain_modes = false);
+	// wait=false requests restoration without blocking; STOP_PENDING means
+	// the same helper still owns the display and must be checked again.
+	int Stop(bool retain_modes = false, bool wait = true);
+	static int AsyncStopSelfTest(const wchar_t* executable);
 };
 
 int RunRecoveryGuardian(const wchar_t* file, DWORD parent, const wchar_t* ready, const wchar_t* done,
-                        const wchar_t* mapping, bool probe = false);
+                        const wchar_t* mapping, bool probe = false, unsigned probe_delay = 0);
 // Whether sessions write a log, and keep their text files after a clean stop. Off until turned on.
 void SetDiagnosticsEnabled(bool enabled);
 // Deletes the log files of a finished session.

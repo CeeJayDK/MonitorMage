@@ -131,15 +131,23 @@ static std::optional<int> RunCommandLineTool(int argument_count, LPWSTR* argumen
 		Sleep(INFINITE);
 		return 0;
 	}
+	if (arguments && argument_count == 2 && std::wstring(arguments[1]) == L"--self-test-async-stop")
+	{
+		const int result = live::Session::AsyncStopSelfTest(arguments[0]);
+		LocalFree(arguments);
+		return result;
+	}
 	if (arguments && argument_count == 7 &&
-	    (std::wstring(arguments[1]) == L"--live-guard" || std::wstring(arguments[1]) == L"--live-guard-probe"))
+	    (std::wstring(arguments[1]) == L"--live-guard" || std::wstring(arguments[1]) == L"--live-guard-probe" ||
+	     std::wstring(arguments[1]) == L"--live-guard-slow-probe"))
 	{
 		wchar_t* end = nullptr;
 		const unsigned long parent = wcstoul(arguments[3], &end, 10);
 		const int result =
 			parent && end && !*end
 				? live::RunRecoveryGuardian(arguments[2], parent, arguments[4], arguments[5], arguments[6],
-		                                    std::wstring(arguments[1]) == L"--live-guard-probe")
+		                                    std::wstring(arguments[1]) != L"--live-guard",
+		                                    std::wstring(arguments[1]) == L"--live-guard-slow-probe" ? 400 : 0)
 				: 1;
 		LocalFree(arguments);
 		return result;

@@ -20,9 +20,72 @@ std::wstring SelectedClampKey()
 void CommitClamp()
 {
 	if (!render_only) PersistPresetChoices();
-	ApplyLiveCorrections();
+	if (!render_only && live_session.IsClampActive())
+	{
+		const int result = live_session.Stop(true, false);
+		if (result != live::STOP_PENDING && result != 0 && result != 10 && result != 11)
+		{
+			live_error = true;
+			live_message = L"Windows could not confirm that your previous colors were restored.";
+			RefreshInterface();
+			return;
+		}
+	}
+	if (!WaitForProfileStop()) ApplyLiveCorrections();
 	RefreshInterface();
 }
+}
+
+
+// The recovery helper already does the work in another process. Only poll
+// its completion during this bounded transition, never while the app is idle.
+bool WaitForProfileStop()
+{
+	if (!live_session.IsStopping()) return false;
+	if (!profile_stop_deadline)
+	{
+		profile_stop_deadline = GetTickCount64() + 6000;
+		if (!SetTimer(main_window, TIMER_PROFILE_STOP, 30, nullptr))
+		{
+			profile_stop_deadline = 0;
+			live_error = true;
+			live_message = L"Your colors are being restored. Try again shortly.";
+			return true;
+		}
+	}
+	live_message = L"Restoring your previous colors...";
+	return true;
+}
+
+void PollProfileStop()
+{
+	// KillTimer cannot remove a timer message already queued for dispatch.
+	// Never let an old completion tick stop a newly started session.
+	if (!profile_stop_deadline || !live_session.IsStopping())
+	{
+		KillTimer(main_window, TIMER_PROFILE_STOP);
+		profile_stop_deadline = 0;
+		return;
+	}
+	const int result = live_session.Stop(corrections_requested, false);
+	if (result == live::STOP_PENDING && GetTickCount64() < profile_stop_deadline) return;
+	KillTimer(main_window, TIMER_PROFILE_STOP);
+	profile_stop_deadline = 0;
+	if (result == 0 || result == 10 || result == 11)
+	{
+		live_error = false;
+		live_message = L"Your previous colors have been restored.";
+		if (result == 10) live_message = L"Color changes made by another app have been kept.";
+		else if (result == 11) live_message = L"The display changed. Checking its current settings.";
+		ReconcileLiveCorrections(); // Apply the newest request, including rapid clicks.
+	}
+	else
+	{
+		live_error = true;
+		live_message = result == live::STOP_PENDING ? L"Windows is still restoring your colors. Try again shortly." :
+			L"Windows could not confirm that your previous colors were restored.";
+	}
+	RefreshInterface();
 }
 
 clamp::Config ClampForOutput(const live::Output& output)

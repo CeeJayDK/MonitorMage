@@ -237,7 +237,7 @@ struct NightSync
 	}
 };
 
-int DisableLiveCorrections(bool retain_request)
+int DisableLiveCorrections(bool retain_request, bool wait)
 {
 	KillTimer(main_window, TIMER_APPLY);
 	if (!retain_request)
@@ -248,7 +248,14 @@ int DisableLiveCorrections(bool retain_request)
 	const int night_stopped = night_outputs.Stop();
 	if (!render_only && (!retain_request || !IsColorMatrixNeeded()))
 		matrix_session.Stop();
-	const int primary_stopped = live_session.Stop(retain_request);
+	bool stopping = WaitForProfileStop();
+	int primary_stopped = live_session.Stop(retain_request, stopping ? false : wait);
+	stopping = primary_stopped == live::STOP_PENDING;
+	if (stopping)
+	{
+		primary_stopped = 0;
+		WaitForProfileStop();
+	}
 	const int result = night_stopped ? night_stopped : primary_stopped;
 	live_error = result != 0 && result != 10 && result != 11;
 	if (!retain_request || (result != 0 && result != 10 && result != 11 && !live::RetryableRestoration(result)))
@@ -271,6 +278,7 @@ int DisableLiveCorrections(bool retain_request)
 		: result == 11
 			? L"Paused after a display change. Check the picture, then turn MonitorMage on again."
 			: L"MonitorMage could not confirm that your previous display colors were restored. Recovery details are in the temporary folder.";
+	if (stopping) live_message = L"Restoring your previous colors...";
 	return result;
 }
 
@@ -314,6 +322,7 @@ void ScheduleDisplayRecovery(unsigned delay, bool force_profile)
 
 void ApplyLiveCorrections()
 {
+	if (WaitForProfileStop()) return;
 	SourceQueryBatch query_batch;
 	UpdateNightLightSchedule();
 	NightSync night_sync;
@@ -414,6 +423,7 @@ void ApplyLiveCorrections()
 
 void EnableLiveCorrections()
 {
+	if (WaitForProfileStop()) return;
 	SourceQueryBatch query_batch;
 	UpdateNightLightSchedule();
 	NightSync night_sync;
@@ -487,6 +497,7 @@ void ToggleBypass()
 
 void ReconcileLiveCorrections()
 {
+	if (WaitForProfileStop()) return;
 	SourceQueryBatch query_batch;
 	SyncColorMatrix();
 	if (power_suspended || hdr_pending)
@@ -530,7 +541,7 @@ void ToggleCorrections()
 		return;
 	corrections_requested = !corrections_requested;
 	if (!corrections_requested)
-		DisableLiveCorrections();
+		DisableLiveCorrections(false, false);
 	else
 		ReconcileLiveCorrections();
 	RefreshInterface();
@@ -546,6 +557,12 @@ void TurnOnCorrections()
 
 void ToggleWindowsHdrMode()
 {
+	if (WaitForProfileStop())
+	{
+		live_message = L"Restoring colors first. Try HDR again shortly.";
+		RefreshInterface();
+		return;
+	}
 	if (render_only || hdr_pending)
 		return;
 	try

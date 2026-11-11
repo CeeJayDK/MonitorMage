@@ -267,3 +267,5 @@ if(MSVC)
   set_property(TARGET MonitorMageEdrProbe PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   target_compile_options(MonitorMageEdrProbe PRIVATE /W4 /permissive- /utf-8)
 endif()
+
+add_test(NAME asynchronous-profile-stop COMMAND LutWorkbench --self-test-async-stop)
