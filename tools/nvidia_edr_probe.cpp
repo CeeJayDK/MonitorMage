@@ -14,6 +14,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <sstream>
 
 namespace
 {
@@ -30,6 +31,21 @@ struct HdrData
 	std::int32_t format = 0, range = 0, bits = 0;
 };
 static_assert(sizeof(HdrData) == 52);
+
+std::string SignalSummary(const wchar_t* display, const HdrData& hdr)
+{
+	DEVMODEW mode {};
+	mode.dmSize = sizeof(mode);
+	std::ostringstream text;
+	text << "HDR mode=" << hdr.mode << " format=" << hdr.format
+		<< " range=" << hdr.range << " bpc_enum=" << hdr.bits;
+	if (EnumDisplaySettingsExW(display, ENUM_CURRENT_SETTINGS, &mode, 0))
+		text << " desktop=" << mode.dmPelsWidth << 'x' << mode.dmPelsHeight
+			<< " refresh=" << mode.dmDisplayFrequency << " Hz";
+	else
+		text << " desktop=unavailable";
+	return text.str();
+}
 
 struct Api
 {
@@ -321,16 +337,18 @@ int wmain(int argc, wchar_t** argv)
 		}
 		if (argc != 3 && argc != 4)
 		{
-			std::cerr << "Usage: --report/--test/--test-v1/--pattern \\\\.\\DISPLAY1 [seconds]\n";
+			std::cerr << "Usage: --report/--watch/--test/--test-v1/--pattern \\\\.\\DISPLAY1 [seconds]\n";
 			return 2;
 		}
 		const bool validate_pattern = std::wstring(argv[1]) == L"--validate-pattern";
 		const bool pattern_test = std::wstring(argv[1]) == L"--pattern";
 		const bool legacy_test = std::wstring(argv[1]) == L"--test-v1";
+		const bool watch = std::wstring(argv[1]) == L"--watch";
 		const bool test = pattern_test || legacy_test || std::wstring(argv[1]) == L"--test";
-		if ((!test && !validate_pattern && std::wstring(argv[1]) != L"--report") || (test && argc != 4)) return 2;
-		const int seconds = test ? std::stoi(argv[3]) : 0;
+		if ((!test && !watch && !validate_pattern && std::wstring(argv[1]) != L"--report") || ((test || watch) && argc != 4)) return 2;
+		const int seconds = (test || watch) ? std::stoi(argv[3]) : 0;
 		if (test && (seconds < 1 || seconds > 20)) return 2;
+		if (watch && (seconds < 1 || seconds > 120)) return 2;
 		std::string display;
 		for (const auto c : std::wstring(argv[2]))
 		{
@@ -348,6 +366,29 @@ int wmain(int argc, wchar_t** argv)
 		status = api.Read(id, original);
 		std::cout << "HDR GET: " << api.Status(status) << ", mode=" << original.mode << ", ABI=" << (original.version >> 16) << '\n';
 		if (status != 0) return 1;
+		std::cout << SignalSummary(argv[2], original) << '\n';
+		if (watch)
+		{
+			// Observation only. Never invokes HDR/color setters or recovery.
+			std::cout << "Read-only watch; toggle HDR yourself. Only changed samples are printed.\n" << std::flush;
+			const auto begin = GetTickCount64();
+			auto previous = SignalSummary(argv[2], original);
+			while (GetTickCount64() - begin < static_cast<ULONGLONG>(seconds) * 1000)
+			{
+				Sleep(100);
+				HdrData current;
+				const auto read_begin = GetTickCount64();
+				const auto result = api.Read(id, current);
+				const auto summary = result == 0 ? SignalSummary(argv[2], current) : api.Status(result);
+				if (summary != previous)
+				{
+					std::cout << GetTickCount64() - begin << " ms: " << summary
+						<< " query_ms=" << GetTickCount64() - read_begin << '\n' << std::flush;
+					previous = summary;
+				}
+			}
+			return 0;
+		}
 		if (validate_pattern)
 		{
 			Pattern pattern;
