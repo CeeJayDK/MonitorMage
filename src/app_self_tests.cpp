@@ -306,6 +306,12 @@ int RunPresetUiTest()
 int RunProfileUiTest()
 {
 	using applications::Action;
+	const auto menu_profile = []()
+	{
+		for (const auto& item : TrayMenuItems())
+			if (item.id == ID_APPLICATION_PROFILES) return item.shortcut;
+		return std::wstring {};
+	};
 	auto command = [&](int id, int event = BN_CLICKED)
 	{
 		SendMessageW(main_window, WM_COMMAND, MAKEWPARAM(id, event), 0);
@@ -353,6 +359,7 @@ int RunProfileUiTest()
 			return 48;
 		if (monitor_indicator() != L"Profile: Game.exe | B")
 			return 215;
+		if (menu_profile() != L"Game.exe") return 324;
 		if (!PersistPresetChoices())
 			return 49;
 		wchar_t stored_look[32768] {};
@@ -366,6 +373,7 @@ int RunProfileUiTest()
 			return 32;
 		if (monitor_indicator() != L"Desktop profile")
 			return 216;
+		if (menu_profile() != L"Desktop") return 325;
 		if (indicator().find(L"Manual override: Game.exe") == std::wstring::npos ||
 		    indicator().find(L"Copy") == std::wstring::npos)
 			return 51;
@@ -382,6 +390,7 @@ int RunProfileUiTest()
 			return 33;
 		if (monitor_indicator() != L"Desktop profile")
 			return 217;
+		if (menu_profile() != L"Desktop") return 326;
 		if (indicator().find(L"Manual look | A *") == std::wstring::npos ||
 		    presets::Read(PresetFolder(preset_role::Look) / L"A.lutpreset").Contrast != 10)
 			return 53;

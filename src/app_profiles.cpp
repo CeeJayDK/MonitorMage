@@ -3,6 +3,13 @@
 
 namespace app
 {
+std::wstring CurrentProfileShortName()
+{
+	if (application_context_active && !foreground_program.IsManualOverride())
+		return programs::DisplayName(foreground_program.FocusedProgram());
+	return L"Desktop";
+}
+
 void ManualLookOverride()
 {
 	if (profile_configuration.Enabled && application_context_active)

@@ -561,7 +561,7 @@ static void RefreshLookLabels(bool profile_active)
 	std::wstring profile_text = L"Desktop profile";
 	if (profile_active)
 	{
-		profile_text = L"Profile: " + programs::DisplayName(foreground_program.FocusedProgram()) + L" | ";
+		profile_text = L"Profile: " + CurrentProfileShortName() + L" | ";
 		profile_text += profile_action == applications::Action::PauseHdr  ? L"HDR gamma paused"
 		                : profile_action == applications::Action::Disable ? L"All adjustments paused"
 		                : profile_action == applications::Action::Bypass  ? L"Look bypassed"

@@ -352,6 +352,7 @@ void ToggleWindowsHdrMode();
 
 // ---- app_profiles.cpp ----
 
+std::wstring CurrentProfileShortName();
 void ManualLookOverride();
 void ApplyApplicationProfile(bool force = false);
 void OnForegroundProgramChanged(const std::filesystem::path& path);
