@@ -312,9 +312,15 @@ static void ApplyWithApi(Api& api, Recovery& state, const Prepared& data, int st
 	Install(api, state, data, slot, state.sdr ? data.clamp_matrix :
 		gamut::ExpansionXyz(gamut::SRGB, gamut::DISPLAY_P3, strength / 100.0 * maximum), ramp);
 	InterlockedExchange(&state.current_slot, slot);
+	// Enabling the per-user list can initialize it from the system-wide list,
+	// replacing a profile selected before this call. Enable it first.
+	if (active_scope != WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER && !api.use_user(state.driver, CLASS_MONITOR, TRUE))
+		throw std::runtime_error("Cannot activate the gamut color profile");
 	SelectProfile(api, state, state.names[slot]);
+	Check(api.scope(state.adapter, state.source, &active_scope));
+	if (active_scope != WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER)
+		throw std::runtime_error("Windows did not confirm the color correction");
 	InterlockedExchange(&state.activated, 1);
-	if (!api.use_user(state.driver, CLASS_MONITOR, TRUE)) throw std::runtime_error("Cannot activate the gamut color profile");
 }
 
 static bool ReapplyWithApi(Api& api, Recovery& state, bool force = false)
@@ -330,9 +336,12 @@ static bool ReapplyWithApi(Api& api, Recovery& state, bool force = false)
 		 !DefaultProfile(api, state, scope, ProfileType(state)).empty()))
 		throw live::Error(live::Failure::ExternalChange, "Another app changed the display color profile; its settings have been kept");
 	if (!force && scope == WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER && current == state.names[slot]) return false;
-	SelectProfile(api, state, state.names[slot]);
 	if (scope != WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER && !api.use_user(state.driver, CLASS_MONITOR, TRUE))
 		throw std::runtime_error("Cannot reactivate the gamut color profile");
+	SelectProfile(api, state, state.names[slot]);
+	Check(api.scope(state.adapter, state.source, &scope));
+	if (scope != WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER)
+		throw std::runtime_error("Windows did not confirm the color correction");
 	return true;
 }
 
@@ -491,7 +500,14 @@ int SelfTest()
 		return TRUE;
 	};
 	api.uninstall = [](PCWSTR, PCWSTR name, BOOL) -> BOOL { fake->installed.erase(name); return TRUE; };
-	api.use_user = [](PCWSTR, DWORD, BOOL enabled) -> BOOL { fake->user_scope = enabled != FALSE; return TRUE; };
+	api.use_user = [](PCWSTR, DWORD, BOOL enabled) -> BOOL
+	{
+		// Windows initializes a newly enabled user list from the system list.
+		// Model that side effect so selecting before enabling cannot pass.
+		if (enabled && !fake->user_scope) fake->current.clear();
+		fake->user_scope = enabled != FALSE;
+		return TRUE;
+	};
 	try
 	{
 		Prepared data;
