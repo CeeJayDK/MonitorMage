@@ -1,5 +1,6 @@
 // The notification-area icon and its menu.
 #include "app_state.h"
+#include "tray_notification.h"
 
 namespace app
 {
@@ -27,7 +28,7 @@ HICON IconForState(int metric)
 	return IconForState(metric, CurrentIconState());
 }
 
-void UpdateTray()
+void UpdateTray(bool force_icon)
 {
 	if (!tray_installed)
 		return;
@@ -54,15 +55,15 @@ void UpdateTray()
 		const std::wstring tip = origin + L" | " + look_state + (!corrections_requested ? L" (off)" : L"");
 		wchar_t next_tip[std::size(tray_icon.szTip)] {};
 		wcsncpy_s(next_tip, tip.c_str(), _TRUNCATE);
-		tray_icon.uFlags = wcscmp(tray_icon.szTip, next_tip) ? NIF_TIP : 0;
-		wcscpy_s(tray_icon.szTip, next_tip);
-		if (small_icon && tray_icon.hIcon != small_icon)
+		auto next = tray_icon;
+		next.uFlags = wcscmp(tray_icon.szTip, next_tip) ? NIF_TIP : 0;
+		wcscpy_s(next.szTip, next_tip);
+		if (small_icon && (force_icon || tray_icon.hIcon != small_icon))
 		{
-			tray_icon.hIcon = small_icon;
-			tray_icon.uFlags |= NIF_ICON;
+			next.hIcon = small_icon;
+			next.uFlags |= NIF_ICON;
 		}
-		if (tray_icon.uFlags)
-			Shell_NotifyIconW(NIM_MODIFY, &tray_icon);
+		app_icons::PublishTrayChange(tray_icon, next, Shell_NotifyIconW);
 	}
 }
 
@@ -88,11 +89,13 @@ bool InstallTray()
 
 std::vector<ui::MenuItem> TrayMenuItems()
 {
+	const wchar_t* hdr_status = hdr_state.on ? L"ON" : L"OFF";
+	if (hdr_pending) hdr_status = L"SWITCHING";
 	return { { ID_OPEN, L"Open editor", L"", false, false, true, ui::Glyph::Editor },
 		     { ID_SCREENSHOT, L"Take screenshot", ScreenshotShortcutName(), false, false, true, ui::Glyph::Camera },
 		     { ID_APPLICATION_PROFILES, ui::wording::LABEL_APPLICATION_PROFILES, L"",
 		       application_context_active && !foreground_program.IsManualOverride(), false, true, ui::Glyph::Diamond },
-		     { ID_TOGGLE_WINDOWS_HDR, L"Windows HDR", hdr_pending ? L"SWITCHING" : L"", hdr_state.on, false,
+		     { ID_TOGGLE_WINDOWS_HDR, L"Windows HDR", hdr_status, hdr_state.on, false,
 		       hdr_state.available && !hdr_pending, ui::Glyph::Sun },
 		     { ID_BYPASS, IsLookBypassed() ? L"Resume look" : L"Bypass look",
 		       hotkey_registered ? HotkeyName(active_shortcut) : L"", IsLookBypassed(), false, true,

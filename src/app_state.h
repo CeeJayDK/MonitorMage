@@ -374,7 +374,7 @@ app_icons::State CurrentIconState(bool active);
 app_icons::State CurrentIconState();
 HICON IconForState(int metric, app_icons::State state);
 HICON IconForState(int metric);
-void UpdateTray();
+void UpdateTray(bool force_icon = false);
 bool InstallTray();
 std::vector<ui::MenuItem> TrayMenuItems();
 void ShowTrayMenu();

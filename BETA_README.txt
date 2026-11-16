@@ -1,5 +1,5 @@
 MonitorMage - Read me
-Development build 0.123.0 - faster adjustment response
+Development build 0.124.0 - HDR tray status refresh
 
 MonitorMage changes the colors and brightness of your screen. It stays near
 the Windows clock so you can leave your chosen look on while using other apps.

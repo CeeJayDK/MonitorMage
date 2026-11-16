@@ -315,7 +315,9 @@ void ScheduleDisplayRecovery(unsigned delay, bool force_profile)
 {
 	display_attempts = 0;
 	display_waiting = false;
-	if (corrections_requested && !power_suspended && !hdr_pending) display_settling.Start();
+	// HDR notifications may precede the final state. Refresh it for a bounded
+	// interval even with master power off; this also keeps the tray sun current.
+	if (!power_suspended && !hdr_pending) display_settling.Start();
 	else display_settling.Stop();
 	force_profile_refresh = force_profile_refresh || (display_settling.IsActive() && force_profile);
 	if (!render_only) SetTimer(main_window, TIMER_DISPLAY, delay, nullptr);

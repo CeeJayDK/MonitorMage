@@ -1235,10 +1235,11 @@ static void OnDisplayTimer(HWND hwnd)
 		resume_after_wake = false;
 	ReconcileLiveCorrections();
 	force_profile_refresh = false;
-	if (corrections_requested && !power_suspended && !hdr_pending)
+	if (!power_suspended && !hdr_pending)
 		if (const auto delay = display_settling.NextDelay()) SetTimer(hwnd, TIMER_DISPLAY, delay, nullptr);
-	if (!corrections_requested || power_suspended || hdr_pending) display_settling.Stop();
+	if (power_suspended || hdr_pending) display_settling.Stop();
 	RefreshInterface();
+	UpdateTray(true);
 }
 
 static void OnTimer(HWND hwnd, WPARAM timer)
@@ -1461,7 +1462,11 @@ LRESULT CALLBACK MainWindowProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM 
 		case WM_SETTINGCHANGE:
 			// Profile activation emits this too: refresh without restarting a
 			// settling window or continuously re-selecting our own profile.
-			if (!render_only && !display_settling.IsActive()) SetTimer(hwnd, TIMER_DISPLAY, 500, nullptr);
+			if (!render_only && !display_settling.IsActive())
+			{
+				if (!corrections_requested) ScheduleDisplayRecovery();
+				else SetTimer(hwnd, TIMER_DISPLAY, 500, nullptr);
+			}
 			return 0;
 		case WM_TIMER:
 			OnTimer(hwnd, w_param);

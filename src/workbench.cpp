@@ -1,5 +1,6 @@
 // Program startup: reads the command line, then runs the main window or a helper mode.
 #include "app_state.h"
+#include "tray_notification.h"
 
 #ifdef _MSC_VER
 #pragma comment(                                                                                                       \
@@ -56,6 +57,19 @@ static int RunIconSelfTest()
 				return 5;
 		}
 	}
+	NOTIFYICONDATAW installed {};
+	installed.hIcon = icon_cache.GetIcon(app_instance, app_icons::State::Disabled, 16);
+	auto next = installed;
+	next.hIcon = icon_cache.GetIcon(app_instance, app_icons::State::DisabledHdr, 16);
+	next.uFlags = NIF_ICON;
+	const auto previous = installed.hIcon;
+	if (app_icons::PublishTrayChange(installed, next, [](DWORD, const NOTIFYICONDATAW*) { return FALSE; }) ||
+		installed.hIcon != previous)
+		return 6;
+	if (!app_icons::PublishTrayChange(installed, next, [](DWORD command, const NOTIFYICONDATAW* data)
+		{ return command == NIM_MODIFY && (data->uFlags & NIF_ICON) ? TRUE : FALSE; }) ||
+		installed.hIcon != next.hIcon)
+		return 7;
 	return 0;
 }
 

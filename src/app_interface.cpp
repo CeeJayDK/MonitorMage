@@ -839,6 +839,7 @@ void ShowEditor()
 	RefreshSources();
 	ApplyLiveCorrections();
 	RefreshInterface();
+	UpdateTray(true);
 	ShowWindow(main_window, SW_SHOW);
 	ShowWindow(main_window, SW_RESTORE);
 	SetForegroundWindow(main_window);

@@ -12,6 +12,13 @@ int wmain(int argc, wchar_t** argv)
 	{
 		if (argc == 7 && std::wstring(argv[1]) == L"--live-guard")
 			return live::RunRecoveryGuardian(argv[2], std::stoul(argv[3]), argv[4], argv[5], argv[6]);
+		if (argc == 2 && std::wstring(argv[1]) == L"--outputs")
+		{
+			for (const auto& output : live::ActiveOutputs())
+				std::wcout << output.name << L" " << output.label << L" HDR=" << output.hdr
+					<< L" supported=" << output.supported << L"\n";
+			return 0;
+		}
 		if (argc != 2 || std::filesystem::exists(argv[1])) return 2;
 		const auto outputs = live::ActiveOutputs();
 		if (outputs.size() != 1 || outputs[0].hdr || night::DisplayKeys(outputs[0].identity).size() != 1)

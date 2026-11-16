@@ -1367,6 +1367,14 @@ static int TestPowerAndDisplayRetries()
 	DisableLiveCorrections();
 	if (corrections_requested || display_retry_pending || mode_reset_pending || display_attempts || display_waiting)
 		return 211;
+	// Master off must not disable bounded HDR status refreshes. They update
+	// the tray only, without requesting a correction or leaving an idle timer.
+	ScheduleDisplayRecovery();
+	if (!display_settling.IsActive() || corrections_requested || live_session.IsActive()) return 321;
+	unsigned checks = 0;
+	while (display_settling.NextDelay())
+		if (++checks > 3) return 322;
+	if (display_settling.IsActive() || checks != 3) return 323;
 	return 0;
 }
 
@@ -1616,11 +1624,11 @@ static int TestHdrControls()
 	};
 	hdr_state.available = true;
 	hdr_state.on = false;
-	if (!hdr_menu_item().shortcut.empty() || hdr_menu_item().checked || hdr_menu_item().glyph != ui::Glyph::Sun ||
+	if (hdr_menu_item().shortcut != L"OFF" || hdr_menu_item().checked || hdr_menu_item().glyph != ui::Glyph::Sun ||
 	    !hdr_menu_item().enabled)
 		return 218;
 	hdr_state.on = true;
-	if (!hdr_menu_item().shortcut.empty() || !hdr_menu_item().checked || !hdr_menu_item().enabled)
+	if (hdr_menu_item().shortcut != L"ON" || !hdr_menu_item().checked || !hdr_menu_item().enabled)
 		return 219;
 	hdr_pending = true;
 	if (hdr_menu_item().shortcut != L"SWITCHING" || hdr_menu_item().enabled)
