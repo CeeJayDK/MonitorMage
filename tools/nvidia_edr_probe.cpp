@@ -213,9 +213,15 @@ struct Pattern
 	Microsoft::WRL::ComPtr<IDXGISwapChain1> swap;
 	Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target;
 	Microsoft::WRL::ComPtr<ID3D11DeviceContext1> modern_context;
+	Microsoft::WRL::ComPtr<IDXGIOutput> output_target;
 	int width = 0, height = 0;
-	~Pattern() { if (window) DestroyWindow(window); }
-	void Create(const std::wstring& display, bool show = true)
+	bool exclusive_required = false;
+	~Pattern()
+	{
+		if (exclusive_required && swap) swap->SetFullscreenState(FALSE, nullptr);
+		if (window) DestroyWindow(window);
+	}
+	void Create(const std::wstring& display, bool show = true, bool full_size = false)
 	{
 		const auto check = [](HRESULT status)
 		{
@@ -235,22 +241,29 @@ struct Pattern
 				if (adapter->EnumOutputs(o, &output) == DXGI_ERROR_NOT_FOUND) break;
 				DXGI_OUTPUT_DESC desc {};
 				check(output->GetDesc(&desc));
-				if (display == desc.DeviceName) { selected = adapter; area = desc.DesktopCoordinates; break; }
+				if (display == desc.DeviceName)
+				{
+					selected = adapter;
+					output_target = output;
+					area = desc.DesktopCoordinates;
+					break;
+				}
 			}
 		}
 		if (!selected) throw std::runtime_error("The selected display is unavailable");
 		check(D3D11CreateDevice(selected.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0,
 		                        D3D11_SDK_VERSION, &device, nullptr, &context));
-		width = std::min(1000L, area.right - area.left - 80);
-		height = std::min(380L, area.bottom - area.top - 80);
+		width = full_size ? area.right - area.left : std::min(1000L, area.right - area.left - 80);
+		height = full_size ? area.bottom - area.top : std::min(380L, area.bottom - area.top - 80);
 		if (width < 300 || height < 150) throw std::runtime_error("The display is too small for the HDR pattern");
 		WNDCLASSW window_class {};
 		window_class.lpfnWndProc = DefWindowProcW;
 		window_class.hInstance = GetModuleHandleW(nullptr);
 		window_class.lpszClassName = L"MonitorMageEdrPattern";
 		RegisterClassW(&window_class);
-		window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, window_class.lpszClassName, L"MonitorMage EDR experiment",
-		                         WS_POPUP | WS_BORDER, area.left + (area.right - area.left - width) / 2,
+		window = CreateWindowExW(full_size ? WS_EX_TOPMOST : WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+		                         window_class.lpszClassName, L"MonitorMage EDR experiment",
+		                         full_size ? WS_POPUP : WS_POPUP | WS_BORDER, area.left + (area.right - area.left - width) / 2,
 		                         area.top + (area.bottom - area.top - height) / 2, width, height,
 		                         nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
 		if (!window) throw std::runtime_error("Cannot create the HDR pattern window");
@@ -277,8 +290,61 @@ struct Pattern
 		Draw();
 		std::cout << "HDR pattern: scRGB FP16, whites 10/20/40/80/160/320/640/1280/2560 nits\n";
 	}
+	void EnterExclusive()
+	{
+		ShowWindow(window, SW_SHOW);
+		SetForegroundWindow(window);
+		SetFocus(window);
+		// Keep the current resolution; do not request an alternate display mode.
+		exclusive_required = true; // Destructor must also handle a partial entry.
+		if (swap->SetFullscreenState(TRUE, output_target.Get()) != S_OK)
+			throw std::runtime_error("DXGI could not enter exclusive fullscreen; no EDR request sent");
+		BOOL fullscreen = FALSE;
+		Microsoft::WRL::ComPtr<IDXGIOutput> actual;
+		if (FAILED(swap->GetFullscreenState(&fullscreen, &actual)) || !fullscreen || !actual)
+			throw std::runtime_error("DXGI did not confirm exclusive fullscreen; no EDR request sent");
+		DXGI_OUTPUT_DESC expected {}, detected {};
+		if (FAILED(output_target->GetDesc(&expected)) || FAILED(actual->GetDesc(&detected)) ||
+			wcscmp(expected.DeviceName, detected.DeviceName))
+			throw std::runtime_error("Fullscreen target did not match the requested display");
+		// Flip-model chains require fresh buffers after entering fullscreen.
+		target.Reset();
+		context->ClearState();
+		context->Flush();
+		if (FAILED(swap->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0)))
+			throw std::runtime_error("Cannot resize fullscreen HDR buffers");
+		Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+		if (FAILED(swap->GetBuffer(0, IID_PPV_ARGS(&texture))) ||
+			FAILED(device->CreateRenderTargetView(texture.Get(), nullptr, &target)))
+			throw std::runtime_error("Cannot create the fullscreen HDR target");
+		Microsoft::WRL::ComPtr<IDXGISwapChain3> modern;
+		if (FAILED(swap.As(&modern)) || FAILED(modern->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709)))
+			throw std::runtime_error("Cannot set the fullscreen scRGB color space");
+		std::cout << "DXGI fullscreen state and target confirmed; Windows presentation optimizations may still apply\n";
+		Draw();
+	}
+	void LeaveExclusive()
+	{
+		if (!exclusive_required) return;
+		if (FAILED(swap->SetFullscreenState(FALSE, nullptr)))
+			throw std::runtime_error("Could not leave DXGI fullscreen");
+		BOOL fullscreen = TRUE;
+		if (FAILED(swap->GetFullscreenState(&fullscreen, nullptr)) || fullscreen)
+			throw std::runtime_error("DXGI did not confirm return to windowed mode");
+		exclusive_required = false;
+		ShowWindow(window, SW_HIDE);
+		std::cout << "Return to windowed mode confirmed\n";
+	}
 	void Draw()
 	{
+		if (exclusive_required)
+		{
+			BOOL fullscreen = FALSE;
+			if (GetAsyncKeyState(VK_ESCAPE) & 0x8000)
+				throw std::runtime_error("Test cancelled with Escape");
+			if (FAILED(swap->GetFullscreenState(&fullscreen, nullptr)) || !fullscreen)
+				throw std::runtime_error("Exclusive fullscreen was lost; comparison stopped");
+		}
 		constexpr float VALUES[] { 0.125f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f, 32.0f };
 		for (int row = 0; row < 4; ++row)
 			for (int col = 0; col < 9; ++col)
@@ -337,11 +403,13 @@ int wmain(int argc, wchar_t** argv)
 		}
 		if (argc != 3 && argc != 4)
 		{
-			std::cerr << "Usage: --report/--watch/--test/--test-v1/--pattern \\\\.\\DISPLAY1 [seconds]\n";
+			std::cerr << "Usage: --report/--watch/--test/--test-v1/--pattern/--fullscreen \\\\.\\DISPLAY1 [seconds]\n";
 			return 2;
 		}
-		const bool validate_pattern = std::wstring(argv[1]) == L"--validate-pattern";
-		const bool pattern_test = std::wstring(argv[1]) == L"--pattern";
+		const bool validate_fullscreen = std::wstring(argv[1]) == L"--validate-fullscreen-pattern";
+		const bool validate_pattern = validate_fullscreen || std::wstring(argv[1]) == L"--validate-pattern";
+		const bool fullscreen_test = std::wstring(argv[1]) == L"--fullscreen";
+		const bool pattern_test = fullscreen_test || std::wstring(argv[1]) == L"--pattern";
 		const bool legacy_test = std::wstring(argv[1]) == L"--test-v1";
 		const bool watch = std::wstring(argv[1]) == L"--watch";
 		const bool test = pattern_test || legacy_test || std::wstring(argv[1]) == L"--test";
@@ -392,7 +460,9 @@ int wmain(int argc, wchar_t** argv)
 		if (validate_pattern)
 		{
 			Pattern pattern;
-			pattern.Create(argv[2], false);
+			pattern.Create(argv[2], false, validate_fullscreen);
+			if (validate_fullscreen)
+				std::cout << "Fullscreen-sized resources validated; exclusive entry was NOT attempted\n";
 			std::cout << "HDR pattern creation validated without showing it or changing NVIDIA mode\n";
 			return 0;
 		}
@@ -422,7 +492,8 @@ int wmain(int argc, wchar_t** argv)
 		Pattern pattern;
 		if (pattern_test)
 		{
-			pattern.Create(argv[2]);
+			pattern.Create(argv[2], !fullscreen_test, fullscreen_test);
+			if (fullscreen_test) pattern.EnterExclusive();
 			std::cout << "Baseline: 3 seconds, then EDR requested\n";
 			pattern.Wait(3000);
 		}
@@ -452,6 +523,11 @@ int wmain(int argc, wchar_t** argv)
 		{
 			std::cout << "Original mode restored: compare for 3 seconds\n";
 			pattern.Wait(3000);
+		}
+		if (fullscreen_test)
+		{
+			pattern.LeaveExclusive();
+			if (Restore(api, id, original, std::cout) != 0) return 3;
 		}
 		const int ramp_restored = RestoreRamp(api, id, argv[2], ramp, std::cout);
 		SetEvent(done.value);

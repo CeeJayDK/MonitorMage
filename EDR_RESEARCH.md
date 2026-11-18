@@ -47,11 +47,40 @@ The helper is started before SET, holds an exact snapshot of the NVIDIA HDR
 structure and GDI gamma ramp, and restores on completion, timeout or parent death.
 It checks the display ID before restoring the gamma ramp. Logs are under reports.
 
+## Visual result and fullscreen preparation (2026-11-18)
+
+LG alone, Windows HDR off, driver 621.14: the user observed no change during
+the windowed scRGB test. SET returned NVAPI_OK, but immediate and delayed GET
+both remained mode 0. Original NVIDIA state and gamma were verified restored.
+This establishes no visible effect in that configuration, not universal removal.
+
+The next experiment is prepared but must **wait for the user's explicit ready**:
+
+```powershell
+.\build-native\MonitorMageEdrProbe.exe --validate-fullscreen-pattern '\\.\DISPLAY1'
+# Run only after the user says ready:
+.\build-native\MonitorMageEdrProbe.exe --fullscreen '\\.\DISPLAY1' 6
+```
+
+Validation creates hidden full-resolution resources only; it never calls
+SetFullscreenState or requests EDR. Live testing explicitly enters fullscreen,
+checks the target and GetFullscreenState, resizes flip-model buffers, then runs
+the same three/six/three-second comparison. Escape or losing fullscreen aborts
+the comparison. Normal exit verifies windowed state and restores NVIDIA state
+again after leaving fullscreen, plus the saved gamma. Exception cleanup leaves
+fullscreen; the independent helper restores the saved NVIDIA state and gamma.
+No alternate resolution/refresh is requested. Windows fullscreen optimizations
+can still affect the actual presentation path; API state is not PresentMon proof.
+
+Hidden resource validation passed on the LG at 3840x2160, 60 Hz, SDR. Exclusive
+entry, display transitions and visual behavior remain untested until ready.
+
 ## References
 
 - https://docs.nvidia.com/nvapi/group__oglapi.html
 - https://docs.nvidia.com/nvapi/struct__NV__HDR__COLOR__DATA__V2.html
 - https://github.com/NVIDIA/nvapi/blob/main/nvapi_interface.h
+- https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-setfullscreenstate
 
 The probe declares only the documented ABI fields and resolves interfaces at
 runtime. It bundles no NVIDIA headers, libraries or driver binaries.
