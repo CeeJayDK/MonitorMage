@@ -17,27 +17,29 @@ function svg(name,n) {
     const left=b, right=n-b, st=top+b, sb=bottom-b;
     const x=v=>left+(right-left)*v, y=v=>st+(sb-st)*v;
     const stroke=Math.max(1.25,n*.064);
-    const cx=x(.16), cy=y(.23), r=n*.044, reach=n*(n<=20?.105:.095);
+    const rayStroke=Math.max(.85,n*.027), reach=n*(n<=20?.122:.113);
+    const cx=x(.17), cy=Math.max(y(.27),st+reach+rayStroke/2+n*.009), r=n*.055;
     let sun='';
     if(hdr) {
         const rays=[];
         for(let i=0;i<8;i++) {
             if(n<=20 && i%2)continue;
             const angle=i*Math.PI/4;
-            rays.push(`<path d="M${cx+Math.cos(angle)*r*1.6} ${cy+Math.sin(angle)*r*1.6} L${cx+Math.cos(angle)*reach} ${cy+Math.sin(angle)*reach}"/>`);
+            rays.push(`<path d="M${cx+Math.cos(angle)*r*1.55} ${cy+Math.sin(angle)*r*1.55} L${cx+Math.cos(angle)*reach} ${cy+Math.sin(angle)*reach}"/>`);
         }
-        sun=`<g fill="#ffda24" stroke="#ffda24" stroke-width="${Math.max(.8,n*.024)}" stroke-linecap="round">${rays.join('')}<circle cx="${cx}" cy="${cy}" r="${r}" stroke="none"/></g>`;
+        sun=`<g fill="#ffda24" stroke="#ffda24" stroke-width="${rayStroke}" stroke-linecap="round">${rays.join('')}<circle cx="${cx}" cy="${cy}" r="${r}" stroke="none"/></g>`;
     }
     let pause='';
     if(paused) {
-        const bw=Math.max(1,n*.045), gap=Math.max(1,n*.034), ph=n*.145;
-        const px=x(.77), py=y(.61);
+        const bw=Math.max(1.25,n*.06), gap=Math.max(1,n*.038), ph=n*.202;
+        const px=right-n*.053-2*bw-gap, py=sb-n*.03-ph;
         pause=`<g fill="#c2c6cc"><rect x="${px}" y="${py}" width="${bw}" height="${ph}" rx="${bw*.2}"/><rect x="${px+bw+gap}" y="${py}" width="${bw}" height="${ph}" rx="${bw*.2}"/></g>`;
     }
     let badge='';
     if(app) {
-        const cx=x(.88), cy=y(.79), r=n*.072;
-        badge=`<path d="M${cx} ${cy-r} L${cx+r} ${cy} L${cx} ${cy+r} L${cx-r} ${cy} Z" fill="#55c7ff" stroke="#0a1119" stroke-width="${Math.max(.7,n*.012)}"/>`;
+        const r=n*.102, outline=Math.max(.7,n*.012);
+        const cx=right-n*.027-r-outline/2, cy=sb-n*.026-r-outline/2;
+        badge=`<path d="M${cx} ${cy-r} L${cx+r} ${cy} L${cx} ${cy+r} L${cx-r} ${cy} Z" fill="#55c7ff" stroke="#0a1119" stroke-width="${outline}" stroke-linejoin="round"/>`;
     }
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${n}" height="${n}" viewBox="0 0 ${n} ${n}">
 <defs><linearGradient id="curve"><stop stop-color="#00dce9"/><stop offset=".32" stop-color="#168eff"/><stop offset=".62" stop-color="#ed43ef"/><stop offset="1" stop-color="#ffe923"/></linearGradient><linearGradient id="case" x2="0" y2="1"><stop stop-color="#727a83"/><stop offset="1" stop-color="#535b65"/></linearGradient><clipPath id="screen"><rect x="${left}" y="${st}" width="${right-left}" height="${sb-st}" rx="${Math.max(.4,radius-b*.5)}"/></clipPath></defs>
