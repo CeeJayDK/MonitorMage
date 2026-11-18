@@ -5,5 +5,5 @@
 <rect x="0" y="56" width="512" height="320" rx="23.04" fill="#9299a1"/>
 <rect x="3.072" y="59.072" width="505.856" height="313.856" rx="19.968" fill="url(#case)"/>
 <rect x="17.92" y="73.92" width="476.15999999999997" height="284.15999999999997" rx="14.079999999999998" fill="#090b0e"/>
-<g clip-path="url(#screen)"><path d="M48.870400000000004 312.6144 L455.98720000000003 127.9104" fill="none" stroke="#a9afb7" stroke-width="32.768" stroke-linecap="round"/><g fill="#c2c6cc"><rect x="386.04799999999994" y="239.29599999999996" width="30.72" height="103.424" rx="6.144"/><rect x="436.22399999999993" y="239.29599999999996" width="30.72" height="103.424" rx="6.144"/></g></g>
+<g clip-path="url(#screen)"><path d="M48.870400000000004 312.6144 L455.98720000000003 127.9104" fill="none" stroke="#a9afb7" stroke-width="32.768" stroke-linecap="round"/><g fill="#c2c6cc"><rect x="380.41599999999994" y="223.93599999999998" width="37.888" height="121.856" rx="7.5776"/><rect x="438.78399999999993" y="223.93599999999998" width="37.888" height="121.856" rx="7.5776"/></g></g>
 </svg>

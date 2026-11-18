@@ -1,5 +1,5 @@
 MonitorMage - Read me
-Development build 0.127.0 - larger tray icon symbols
+Development build 0.128.0 - larger tray icon symbols
 
 MonitorMage changes the colors and brightness of your screen. It stays near
 the Windows clock so you can leave your chosen look on while using other apps.
