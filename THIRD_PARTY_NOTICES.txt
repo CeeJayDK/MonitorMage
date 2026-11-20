@@ -1,4 +1,7 @@
-MonitorMage screenshot components
+MonitorMage third-party notices
+
+Screenshot components
+---------------------
 
 fpng 1.0.6, by Richard Geldreich Jr. and contributors
 Source: https://github.com/richgel999/fpng
@@ -18,8 +21,18 @@ Source: https://github.com/crosire/reshade/blob/main/deps/stb_image/stb_image_wr
 Retrieved: 2026-11-09
 File: third_party/stb/stb_image_write_hdr_png.h
 License: Public domain, as stated in the file.
-Includes an HDR ICC profile generated with libjxl, courtesy of ledoge.
+Includes an HDR ICC profile generated with libjxl, courtesy of ledoge. The
+embedded profile's copyright tag reads CC0. MonitorMage does not bundle libjxl.
 
 The public-domain components above are supplied without warranty. Their original
-notices remain in the vendored source. No ReShade runtime or game-hooking code is
-included in MonitorMage.
+notices remain in the vendored source.
+
+Source distribution data
+------------------------
+
+OpenColorIO technical LUT samples and test fixtures
+Source: https://github.com/AcademySoftwareFoundation/OpenColorIO
+License: BSD-3-Clause, copyright Contributors to the OpenColorIO Project.
+The full license, upstream revisions, source URLs, and hashes accompany the
+files in luts/OpenColorIO technical/ and tests/data/opencolorio/. These files
+are distributed with the source tree.

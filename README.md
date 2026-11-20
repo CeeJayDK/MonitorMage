@@ -177,6 +177,23 @@ You do not need the source code or developer tools to use the beta download.
 The first beta package is **0.111.2**. Its executable displays **0.111.0** because
 the later package revisions changed documentation and licensing, not the program.
 
+## Credits
+
+Thanks to [kaeldrin-gh's HDR Gamma Fix](https://github.com/kaeldrin-gh/HDR-Gamma-Fix)
+for inspiring MonitorMage, and to [Dylan Raga](https://github.com/dylanraga/win11hdr-srgb-to-gamma2.2-icm)
+for the SDR gamma research behind that work. I used
+[HDRTray](https://github.com/res2k/HDRTray) as a reference for the Windows HDR switch,
+and [novideo_srgb](https://github.com/ledoge/novideo_srgb) and
+[msovideo_srgb](https://github.com/guzenco/msovideo_srgb) as references for gamut clamping.
+
+MonitorMage's screenshot code uses [fpng](https://github.com/richgel999/fpng),
+[stb_image_write](https://github.com/nothings/stb), and the
+[HDR PNG writer from ReShade](https://github.com/crosire/reshade/blob/main/deps/stb_image/stb_image_write_hdr_png.h),
+including an HDR color profile contributed by ledoge. The source tree also
+includes [OpenColorIO](https://github.com/AcademySoftwareFoundation/OpenColorIO)
+LUT samples and test files. See [Third-party notices](THIRD_PARTY_NOTICES.txt)
+for component credit, licenses, and provenance.
+
 ## License
 
 The [license](LICENSE.txt) allows use and free distribution under its terms.
