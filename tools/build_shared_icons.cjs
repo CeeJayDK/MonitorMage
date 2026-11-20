@@ -17,8 +17,11 @@ function svg(name,n) {
     const left=b, right=n-b, st=top+b, sb=bottom-b;
     const x=v=>left+(right-left)*v, y=v=>st+(sb-st)*v;
     const stroke=Math.max(1.25,n*.064);
-    const rayStroke=Math.max(.92,n*.03), reach=n*(n<=20?.139:.13);
-    const cx=x(n<=20?.205:.185), cy=Math.max(y(.29),st+reach+rayStroke/2+n*.006), r=n*.063;
+    // Larger frames can give the symbols more room without crowding the tray glyphs.
+    const growth=Math.max(0, Math.min(1, (n-20)/28));
+    const rayStroke=Math.max(.92,n*(.03+.003*growth)), reach=n*(n<=20?.139:.13+.017*growth);
+    const cx=x(n<=20?.205:.185+.012*growth), cy=Math.max(y(.29),st+reach+rayStroke/2+n*.006);
+    const r=n*(.065+.011*growth);
     let sun='';
     if(hdr) {
         const rays=[];
@@ -27,19 +30,19 @@ function svg(name,n) {
             const angle=i*Math.PI/4;
             // The diagonal baseline leaves less room below the sun at tray sizes.
             const tip=paused && n<=20 && i===2 ? reach-n*.042 : reach;
-            rays.push(`<path d="M${cx+Math.cos(angle)*r*1.45} ${cy+Math.sin(angle)*r*1.45} L${cx+Math.cos(angle)*tip} ${cy+Math.sin(angle)*tip}"/>`);
+            rays.push(`<path d="M${cx+Math.cos(angle)*r*1.44} ${cy+Math.sin(angle)*r*1.44} L${cx+Math.cos(angle)*tip} ${cy+Math.sin(angle)*tip}"/>`);
         }
         sun=`<g fill="#ffda24" stroke="#ffda24" stroke-width="${rayStroke}" stroke-linecap="round">${rays.join('')}<circle cx="${cx}" cy="${cy}" r="${r}" stroke="none"/></g>`;
     }
     let pause='';
     if(paused) {
-        const bw=Math.max(1.35,n*.074), gap=Math.max(1,n*.04), ph=n*.238;
+        const bw=Math.max(1.35,n*(.074+.01*growth)), gap=Math.max(1,n*.04), ph=n*(.241+.033*growth);
         const px=right-n*.034-2*bw-gap, py=sb-n*.024-ph;
         pause=`<g fill="#c2c6cc"><rect x="${px}" y="${py}" width="${bw}" height="${ph}" rx="${bw*.2}"/><rect x="${px+bw+gap}" y="${py}" width="${bw}" height="${ph}" rx="${bw*.2}"/></g>`;
     }
     let badge='';
     if(app) {
-        const r=n*.122, outline=Math.max(.7,n*.012);
+        const r=n*(.126+.024*growth), outline=Math.max(.7,n*.012);
         const cx=right-n*.027-r-outline/2, cy=sb-n*.026-r-outline/2;
         badge=`<path d="M${cx} ${cy-r} L${cx+r} ${cy} L${cx} ${cy+r} L${cx-r} ${cy} Z" fill="#55c7ff" stroke="#0a1119" stroke-width="${outline}" stroke-linejoin="round"/>`;
     }
