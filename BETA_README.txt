@@ -1,5 +1,5 @@
 MonitorMage - Read me
-Development build 0.129.0 - larger icon symbols
+Development build 0.130.0 - color reference in the monitor preview
 
 MonitorMage changes the colors and brightness of your screen. It stays near
 the Windows clock so you can leave your chosen look on while using other apps.

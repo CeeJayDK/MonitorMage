@@ -1,4 +1,4 @@
-// The curve graph: drawing it, dragging its points, and LUT export and import.
+// The monitor preview: curves, color swatches, point editing, and LUT files.
 #include "app_state.h"
 
 namespace app
@@ -174,6 +174,24 @@ static RECT GraphWarningBounds(HWND hwnd, const wchar_t* text)
 	return area;
 }
 
+static bool ShowsColorReference()
+{
+	if (settings_page) return false;
+	switch (selected_effect)
+	{
+		case effect::ColorBalance:
+		case effect::Saturation:
+		case effect::ChannelMixer:
+		case effect::GamutExpansion:
+		case effect::SrgbClamp:
+		case effect::ColorFilters:
+		case effect::NightLight:
+			return true;
+		default:
+			return false;
+	}
+}
+
 void InvalidateGraph()
 {
 	if (!curve_canvas || !ui_font)
@@ -186,12 +204,22 @@ void InvalidateGraph()
 			graph_audit_damage[graph_audit_count++] = area;
 		InvalidateRect(curve_canvas, &area, FALSE);
 	};
-	const RECT plot = GraphUpdateBounds(curve_canvas);
-	queue(plot);
 	static std::wstring previous;
 	static RECT old_bounds {};
 	static bool had_warning = false;
+	static bool was_color_reference = false;
 	static unsigned previous_layout = 0;
+	const bool color_reference = ShowsColorReference();
+	if (color_reference != was_color_reference)
+	{
+		// The axis labels extend beyond the working plot rectangle.
+		RECT client {};
+		GetClientRect(curve_canvas, &client);
+		queue(client);
+		was_color_reference = color_reference;
+	}
+	else if (!color_reference || previous_layout != graph_layout_version)
+		queue(GraphUpdateBounds(curve_canvas));
 	wchar_t text[2048] {};
 	if (graph_status_visible)
 		GetWindowTextW(status_label, text, 2048);
@@ -566,6 +594,43 @@ static void DrawGraphAxisLabels(HDC buffer, const RECT& plot_rect, const Monitor
 		DeleteObject(axis_font);
 }
 
+static void DrawColorReference(HDC buffer, const RECT& area)
+{
+	// Draw fixed input values. The active display adjustment changes what
+	// reaches the screen, just as it does for the rest of the desktop.
+	constexpr COLORREF SWATCHES[2][6] {
+		{ RGB(235, 40, 38), RGB(244, 112, 24), RGB(244, 194, 32),
+		  RGB(139, 208, 35), RGB(24, 196, 82), RGB(14, 180, 170) },
+		{ RGB(29, 138, 219), RGB(63, 72, 215), RGB(128, 56, 208),
+		  RGB(213, 47, 154), RGB(198, 118, 107), RGB(155, 177, 127) }
+	};
+	const LONG width = area.right - area.left, height = area.bottom - area.top;
+	const LONG gap = ScaleForDpi(4);
+	if (width < 6 * (gap + 1) || height < 5 * gap) return;
+	const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+	const auto original = GetDCBrushColor(buffer);
+	for (int row = 0; row < 2; ++row)
+	{
+		for (int col = 0; col < 6; ++col)
+		{
+			const RECT swatch { area.left + (width + gap) * col / 6, area.top + height * row * 2 / 5,
+				area.left + (width + gap) * (col + 1) / 6 - gap, area.top + height * (row + 1) * 2 / 5 - gap };
+			SetDCBrushColor(buffer, SWATCHES[row][col]);
+			FillRect(buffer, &swatch, brush);
+		}
+	}
+	constexpr int GRAY_STEPS = 12;
+	for (int i = 0; i < GRAY_STEPS; ++i)
+	{
+		const int gray = 255 * i / (GRAY_STEPS - 1);
+		const RECT swatch { area.left + width * i / GRAY_STEPS, area.top + height * 4 / 5,
+			area.left + width * (i + 1) / GRAY_STEPS, area.bottom };
+		SetDCBrushColor(buffer, RGB(gray, gray, gray));
+		FillRect(buffer, &swatch, brush);
+	}
+	SetDCBrushColor(buffer, original);
+}
+
 static void DrawGraphStatus(HDC buffer, const MonitorGeometry& geometry)
 {
 	// Paint last, over the graph itself: long warnings may wrap below the
@@ -608,10 +673,15 @@ static void PaintCurveGraph(HWND hwnd, UINT message, WPARAM w_param)
 	FillRect(buffer, &client, ui::BackgroundBrush());
 	const auto geometry = CalculateMonitorGeometry(hwnd);
 	DrawMonitorFrame(buffer, client, geometry);
-	const auto plot_rect = CurvePlotRect(hwnd);
-	DrawGraphGrid(buffer, plot_rect);
-	DrawGraphCurves(hwnd, buffer, client, plot_rect);
-	DrawGraphAxisLabels(buffer, plot_rect, geometry);
+	const auto& plot_rect = geometry.plot;
+	if (ShowsColorReference())
+		DrawColorReference(buffer, plot_rect);
+	else
+	{
+		DrawGraphGrid(buffer, plot_rect);
+		DrawGraphCurves(hwnd, buffer, client, plot_rect);
+		DrawGraphAxisLabels(buffer, plot_rect, geometry);
+	}
 	DrawGraphStatus(buffer, geometry);
 	frame.Finish();
 	if (message == WM_PAINT)

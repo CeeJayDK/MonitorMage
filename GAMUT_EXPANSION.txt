@@ -6,7 +6,8 @@ Make colors richer on a wide-gamut HDR display.
 2. Choose that display below the graph.
 3. Scroll down the Effects list and click Gamut expansion.
 4. Turn the effect on and move Strength. Release the slider to apply it.
-5. Try 25% first. Use Bypass look or master power to compare.
+5. Try 25% first. Use Bypass look or master power to compare the color
+   patches and gray strip in the monitor preview.
 6. Save your look to keep the strength and on/off setting.
 
 0% leaves colors unchanged. 100% uses the strongest expansion currently
