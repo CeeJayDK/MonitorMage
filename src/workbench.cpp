@@ -60,16 +60,32 @@ static int RunIconSelfTest()
 	NOTIFYICONDATAW installed {};
 	installed.hIcon = icon_cache.GetIcon(app_instance, app_icons::State::Disabled, 16);
 	auto next = installed;
-	next.hIcon = icon_cache.GetIcon(app_instance, app_icons::State::DisabledHdr, 16);
-	next.uFlags = NIF_ICON;
+	next.hIcon = icon_cache.GetIcon(app_instance, app_icons::State::Hdr, 16);
+	next.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
 	const auto previous = installed.hIcon;
-	if (app_icons::PublishTrayChange(installed, next, [](DWORD, const NOTIFYICONDATAW*) { return FALSE; }) ||
-		installed.hIcon != previous)
+	bool registered = true;
+	if (app_icons::PublishTrayChange(installed, registered, next, true,
+		[](DWORD, const NOTIFYICONDATAW*) { return FALSE; }) || registered || installed.hIcon != previous)
 		return 6;
-	if (!app_icons::PublishTrayChange(installed, next, [](DWORD command, const NOTIFYICONDATAW* data)
-		{ return command == NIM_MODIFY && (data->uFlags & NIF_ICON) ? TRUE : FALSE; }) ||
-		installed.hIcon != next.hIcon)
+	// Retrying must restore the icon and the click callbacks after Explorer restarts.
+	std::vector<DWORD> calls;
+	if (!app_icons::PublishTrayChange(installed, registered, next, true,
+		[&](DWORD command, const NOTIFYICONDATAW* data)
+		{
+			calls.push_back(command);
+			return data->uFlags == next.uFlags && data->hIcon == next.hIcon;
+		}) || !registered || installed.hIcon != next.hIcon || calls != std::vector<DWORD>{ NIM_ADD, NIM_SETVERSION })
 		return 7;
+	// A duplicate TaskbarCreated refreshes the icon even when the cache matches.
+	calls.clear();
+	if (!app_icons::PublishTrayChange(installed, registered, next, true,
+		[&](DWORD command, const NOTIFYICONDATAW*) { calls.push_back(command); return TRUE; }) ||
+		calls != std::vector<DWORD>{ NIM_MODIFY })
+		return 8;
+	calls.clear();
+	if (!app_icons::PublishTrayChange(installed, registered, next, false,
+		[&](DWORD command, const NOTIFYICONDATAW*) { calls.push_back(command); return TRUE; }) || !calls.empty())
+		return 9;
 	return 0;
 }
 

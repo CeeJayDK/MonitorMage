@@ -445,7 +445,7 @@ static void OnCreate(HWND hwnd)
 	InitializeScreenshots();
 	if (!defer_editor)
 		CreateEditorIfNeeded();
-	if (!render_only && !InstallTray())
+	if (!render_only && !tray_installed && !UpdateTray())
 		CreateEditorIfNeeded();
 }
 
@@ -1238,8 +1238,7 @@ static void OnDisplayTimer(HWND hwnd)
 	if (!power_suspended && !hdr_pending)
 		if (const auto delay = display_settling.NextDelay()) SetTimer(hwnd, TIMER_DISPLAY, delay, nullptr);
 	if (power_suspended || hdr_pending) display_settling.Stop();
-	RefreshInterface();
-	UpdateTray(true);
+	RefreshInterface(true);
 }
 
 static void OnTimer(HWND hwnd, WPARAM timer)
@@ -1287,6 +1286,9 @@ static void OnTimer(HWND hwnd, WPARAM timer)
 		case TIMER_DISPLAY:
 			OnDisplayTimer(hwnd);
 			break;
+		case TIMER_TRAY_RETRY:
+			RetryTrayUpdate();
+			break;
 	}
 }
 
@@ -1311,12 +1313,15 @@ static void OnPowerEvent(HWND hwnd, WPARAM w_param)
 		power_suspended = false;
 		if (resume_after_wake)
 			ScheduleDisplayRecovery(1500, true);
+		else
+			UpdateTray(true);
 	}
 }
 
 static void OnDestroy(HWND hwnd)
 {
 	is_closing = true;
+	KillTimer(hwnd, TIMER_TRAY_RETRY);
 	KillTimer(hwnd, TIMER_PROFILE_STOP);
 	profile_stop_deadline = 0;
 	KillTimer(hwnd, TIMER_FULLSCREEN);
@@ -1353,7 +1358,7 @@ static void OnDestroy(HWND hwnd)
 		CloseHandle(active_test);
 		active_test = nullptr;
 	}
-	if (tray_installed)
+	if (tray_icon.hWnd)
 		Shell_NotifyIconW(NIM_DELETE, &tray_icon);
 	if (hint_font)
 	{
@@ -1400,7 +1405,7 @@ LRESULT CALLBACK MainWindowProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM 
 		return theme_result;
 	if (taskbar_created_message && message == taskbar_created_message)
 	{
-		InstallTray();
+		UpdateTray(true);
 		return 0;
 	}
 	switch (message)

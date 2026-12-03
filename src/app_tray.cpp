@@ -28,10 +28,12 @@ HICON IconForState(int metric)
 	return IconForState(metric, CurrentIconState());
 }
 
-void UpdateTray(bool force_icon)
+static constexpr unsigned TRAY_RETRY_LIMIT = 3;
+static constexpr UINT TRAY_RETRY_DELAY_MS = 500;
+static unsigned tray_retries_remaining;
+
+static bool PublishTrayState(bool force)
 {
-	if (!tray_installed)
-		return;
 	const auto& look = CurrentPreset(preset_role::Look);
 	const auto origin =
 		application_context_active
@@ -49,42 +51,45 @@ void UpdateTray(bool force_icon)
 		if (IsLookBypassed())
 			look_state += L" (look bypassed)";
 	}
-	const HICON small_icon = IconForState(SM_CXSMICON);
-	if (tray_installed)
-	{
-		const std::wstring tip = origin + L" | " + look_state + (!corrections_requested ? L" (off)" : L"");
-		wchar_t next_tip[std::size(tray_icon.szTip)] {};
-		wcsncpy_s(next_tip, tip.c_str(), _TRUNCATE);
-		auto next = tray_icon;
-		next.uFlags = wcscmp(tray_icon.szTip, next_tip) ? NIF_TIP : 0;
-		wcscpy_s(next.szTip, next_tip);
-		if (small_icon && (force_icon || tray_icon.hIcon != small_icon))
-		{
-			next.hIcon = small_icon;
-			next.uFlags |= NIF_ICON;
-		}
-		app_icons::PublishTrayChange(tray_icon, next, Shell_NotifyIconW);
-	}
+	NOTIFYICONDATAW desired {};
+	desired.cbSize = sizeof(desired);
+	desired.hWnd = main_window;
+	desired.uID = 1;
+	desired.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+	desired.uCallbackMessage = MESSAGE_TRAY;
+	desired.hIcon = IconForState(SM_CXSMICON);
+	if (!desired.hIcon)
+		desired.hIcon = tray_icon.hIcon ? tray_icon.hIcon : LoadIconW(nullptr, IDI_APPLICATION);
+	const std::wstring tip = origin + L" | " + look_state + (!corrections_requested ? L" (off)" : L"");
+	wcsncpy_s(desired.szTip, tip.c_str(), _TRUNCATE);
+	return app_icons::PublishTrayChange(tray_icon, tray_installed, desired, force, Shell_NotifyIconW);
 }
 
-bool InstallTray()
+bool UpdateTray(bool force)
 {
-	tray_icon.cbSize = sizeof(tray_icon);
-	tray_icon.hWnd = main_window;
-	tray_icon.uID = 1;
-	tray_icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
-	tray_icon.uCallbackMessage = MESSAGE_TRAY;
-	tray_icon.hIcon = IconForState(SM_CXSMICON);
-	if (!tray_icon.hIcon)
-		tray_icon.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-	wcscpy_s(tray_icon.szTip, L"MonitorMage - disabled");
-	tray_installed = Shell_NotifyIconW(NIM_ADD, &tray_icon) != FALSE;
-	if (tray_installed)
+	if (render_only || is_closing)
+		return false;
+	const bool published = PublishTrayState(force);
+	if (published && tray_retries_remaining)
 	{
-		tray_icon.uVersion = NOTIFYICON_VERSION_4;
-		Shell_NotifyIconW(NIM_SETVERSION, &tray_icon);
+		KillTimer(main_window, TIMER_TRAY_RETRY);
+		tray_retries_remaining = 0;
 	}
-	return tray_installed;
+	if (!published && !tray_retries_remaining && SetTimer(main_window, TIMER_TRAY_RETRY, TRAY_RETRY_DELAY_MS, nullptr))
+		tray_retries_remaining = TRAY_RETRY_LIMIT;
+	return published;
+}
+
+void RetryTrayUpdate()
+{
+	if (tray_retries_remaining && !is_closing)
+	{
+		--tray_retries_remaining;
+		if (PublishTrayState(true))
+			tray_retries_remaining = 0;
+	}
+	if (!tray_retries_remaining || is_closing)
+		KillTimer(main_window, TIMER_TRAY_RETRY);
 }
 
 std::vector<ui::MenuItem> TrayMenuItems()

@@ -679,12 +679,12 @@ static void RefreshDisplayControls(int source_index, bool valid)
 }
 
 // Makes every control match the program's current state. Called after anything changes.
-void RefreshInterface()
+void RefreshInterface(bool force_tray_icon)
 {
 	if (!editor_ready || (!render_only && !editor_sync_depth && !IsWindowVisible(main_window)))
 	{
 		if (runtime_ready)
-			UpdateTray();
+			UpdateTray(force_tray_icon);
 		return;
 	}
 	const auto source_index = SelectedSourceIndex();
@@ -709,7 +709,7 @@ void RefreshInterface()
 	ShowContrastAndHdrControls();
 	RefreshToolbarButtons(source_index, valid, profile_active);
 	RefreshDisplayControls(source_index, valid);
-	UpdateTray();
+	UpdateTray(force_tray_icon);
 	LayoutEffectControls();
 	if (changing_adjustment_page)
 		for (size_t i = 0; i < adjustment_sliders.size(); ++i)
