@@ -33,6 +33,7 @@ namespace effects
 inline constexpr int ROW_HEIGHT = 36;
 // The viewport uses parent-client pixels, including room for overflow arrows.
 void Layout(HWND list, const RECT& viewport, bool visible = true);
+bool RouteWheel(HWND target, WPARAM keys_and_delta, LPARAM screen_point);
 void AttachHeading(HWND heading, HWND list, bool& expanded, std::function<void()> changed);
 void Attach(HWND list, std::function<void(int)> toggle, std::function<void(int, int)> move);
 inline constexpr const wchar_t* EFFECT_NAMES[] { L"Contrast curves", L"HDR gamma",       L"Color balance",

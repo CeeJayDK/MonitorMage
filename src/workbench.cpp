@@ -752,6 +752,8 @@ static int RunMessageLoop()
 	int result = 0;
 	while ((result = matrix_session.WaitForMessageOrWorkerExit(message)) > 0)
 	{
+		if (message.message == WM_MOUSEWHEEL && effects::RouteWheel(WindowFromPoint(message.pt), message.wParam, message.lParam))
+			continue;
 		if (matrix_preview::HandleDialogMessage(message))
 			continue;
 		if (NavigateTab(message))

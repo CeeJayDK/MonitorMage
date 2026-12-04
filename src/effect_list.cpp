@@ -94,7 +94,15 @@ void ScrollRows(HWND list, int delta)
 	if (!state)
 		return;
 	const int top = static_cast<int>(SendMessageW(list, LB_GETTOPINDEX, 0, 0));
-	SendMessageW(list, LB_SETTOPINDEX, std::max(0, top + delta), 0);
+	const int count = static_cast<int>(SendMessageW(list, LB_GETCOUNT, 0, 0));
+	RECT client {};
+	GetClientRect(list, &client);
+	const int item_height = std::max(1, static_cast<int>(SendMessageW(list, LB_GETITEMHEIGHT, 0, 0)));
+	const int visible_rows = std::max(1, static_cast<int>(client.bottom) / item_height);
+	const int next = std::clamp(top + delta, 0, std::max(0, count - visible_rows));
+	if (next == top)
+		return;
+	SendMessageW(list, LB_SETTOPINDEX, next, 0);
 	Arrange(list, *state);
 	InvalidateRect(list, nullptr, FALSE);
 }
@@ -129,12 +137,12 @@ LRESULT CALLBACK ScrollButtonProc(HWND hwnd, UINT message, WPARAM w_param, LPARA
 				if (buffer)
 				{
 					auto target = buffer.DeviceContext();
-					SetDCBrushColor(target, ui::THEME_SIDEBAR);
+					SetDCBrushColor(target, ui::THEME_SELECTED_TAB);
 					FillRect(target, &rect, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-					SetDCBrushColor(target, button.hover ? ui::THEME_SELECTION_LIGHT : RGB(29, 31, 35));
+					SetDCBrushColor(target, button.hover ? ui::THEME_SELECTION_LIGHT : ui::THEME_BORDER);
 					FrameRect(target, &rect, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
 					PaintChevron(target, rect.right / 2, rect.bottom / 2, button.direction,
-					             button.hover ? ui::THEME_TEXT : ui::THEME_MUTED, ScaleForDpi(hwnd, 3));
+					             ui::THEME_TEXT, ScaleForDpi(hwnd, 4));
 				}
 			}
 			if (message == WM_PAINT)
@@ -357,6 +365,8 @@ LRESULT CALLBACK EffectListWindowProc(HWND list, UINT message, WPARAM w_param, L
 			state.wheel_remainder += GET_WHEEL_DELTA_WPARAM(w_param);
 			const int steps = state.wheel_remainder / WHEEL_DELTA;
 			state.wheel_remainder %= WHEEL_DELTA;
+			if (!steps)
+				return 0;
 			UINT lines = 3;
 			SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
 			if (lines == WHEEL_PAGESCROLL)
@@ -549,6 +559,16 @@ void Layout(HWND list, const RECT& viewport, bool visible)
 		state->visible = visible;
 		Arrange(list, *state);
 	}
+}
+
+bool RouteWheel(HWND target, WPARAM keys_and_delta, LPARAM screen_point)
+{
+	DWORD_PTR data = 0;
+	if (!target || (!GetListState(target) && !GetWindowSubclass(target, HeadingProc, 3, &data) &&
+	                !GetWindowSubclass(target, ScrollButtonProc, 4, &data)))
+		return false;
+	SendMessageW(target, WM_MOUSEWHEEL, keys_and_delta, screen_point);
+	return true;
 }
 
 void Attach(HWND list, std::function<void(int)> toggle, std::function<void(int, int)> move)

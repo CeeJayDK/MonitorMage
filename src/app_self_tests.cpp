@@ -1714,8 +1714,11 @@ static int TestSidebarNavigation()
 	if (GetWindowLongPtrW(effect_list, GWL_STYLE) & (WS_VSCROLL | WS_HSCROLL))
 		result = 270;
 	SendMessageW(effect_list, LB_SETTOPINDEX, 0, 0);
-	SendMessageW(effect_list, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
-	if (SendMessageW(effect_list, LB_GETTOPINDEX, 0, 0) <= 0)
+	SendMessageW(main_window, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(preset_choice), TRUE);
+	const HWND focused = GetFocus();
+	const auto wheel_down = MAKEWPARAM(0, -WHEEL_DELTA);
+	if (effects::RouteWheel(preset_choice, wheel_down, 0) || !effects::RouteWheel(effect_list, wheel_down, 0) ||
+	    SendMessageW(effect_list, LB_GETTOPINDEX, 0, 0) <= 0 || GetFocus() != focused)
 		result = 271;
 	RECT list_bounds {};
 	GetWindowRect(effect_list, &list_bounds);
@@ -1739,6 +1742,15 @@ static int TestSidebarNavigation()
 	GetClientRect(effect_list, &client);
 	if (last.top < 0 || last.bottom > client.bottom)
 		result = 272;
+	RECT corrections_bounds {};
+	GetWindowRect(correction_list, &corrections_bounds);
+	MapWindowPoints(nullptr, main_window, reinterpret_cast<POINT*>(&corrections_bounds), 2);
+	corrections_bounds.bottom = corrections_bounds.top + ScaleForDpi(effects::ROW_HEIGHT + 24);
+	effects::Layout(correction_list, corrections_bounds);
+	SendMessageW(correction_list, LB_SETTOPINDEX, 0, 0);
+	if (!effects::RouteWheel(correction_list, wheel_down, 0) ||
+	    SendMessageW(correction_list, LB_GETTOPINDEX, 0, 0) != 1 || GetFocus() != focused)
+		result = 278;
 	// A heading click and the keyboard must both fold/unfold its group.
 	SendMessageW(effects_label, WM_LBUTTONUP, 0, 0);
 	if (effects_expanded || (GetWindowLongPtrW(effect_list, GWL_STYLE) & WS_VISIBLE))
@@ -1772,8 +1784,11 @@ static int TestMonitorAndSidebarLayout()
 		return 190;
 	RECT effect_bounds {};
 	GetWindowRect(effect_list, &effect_bounds);
+	POINT client_bottom { 0, ScaleForDpi(CLIENT_HEIGHT) };
+	ClientToScreen(main_window, &client_bottom);
 	if (hint.left != effect_bounds.left || hint.right != effect_bounds.right ||
-	    (hint.top != effect_bounds.bottom + ScaleForDpi(6) && hint.top != effect_bounds.bottom + ScaleForDpi(18)))
+	    hint.bottom != client_bottom.y || hint.top < effect_bounds.bottom ||
+	    effect_bounds.bottom - effect_bounds.top < 9 * ScaleForDpi(effects::ROW_HEIGHT))
 		return 223;
 	const auto geometry = CalculateMonitorGeometry(curve_canvas);
 	if (std::abs((display.top + display.bottom) - (2 * preview.top + geometry.body.bottom + geometry.foot.bottom)) > 1)

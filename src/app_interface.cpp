@@ -766,7 +766,11 @@ void LayoutEditorControls()
 		SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font), TRUE);
 	// Headings have equal space above and below the text. Collapsing a
 	// group gives its space to the remaining rows, rather than leaving a hole.
-	PlaceControl(corrections_heading, 0, 0, SIDEBAR_WIDTH, 36);
+	constexpr int HEADING_HEIGHT = 32;
+	constexpr int FOOTER_HEIGHT = 16;
+	constexpr int CORRECTIONS_HEIGHT = 2 * effects::ROW_HEIGHT;
+	constexpr int PERSONAL_TOP = HEADING_HEIGHT + CORRECTIONS_HEIGHT;
+	PlaceControl(corrections_heading, 0, 0, SIDEBAR_WIDTH, HEADING_HEIGHT);
 	const auto place_list = [&](HWND list, int y, int height, bool visible)
 	{
 		const auto offset = ui::ViewportOffset(main_window);
@@ -774,19 +778,16 @@ void LayoutEditorControls()
 		                ScaleForDpi(SIDEBAR_WIDTH) - offset.x, ScaleForDpi(y + height) - offset.y };
 		effects::Layout(list, viewport, visible);
 	};
-	place_list(correction_list, 36, 72, corrections_expanded);
+	place_list(correction_list, HEADING_HEIGHT, CORRECTIONS_HEIGHT, corrections_expanded);
 	const int personal_height = std::min(std::max(2, static_cast<int>(SendMessageW(windows_effect_list, LB_GETCOUNT, 0, 0))) *
-	                                     effects::ROW_HEIGHT, CLIENT_HEIGHT / 3 - 108);
-	place_list(windows_effect_list, 108, personal_height, corrections_expanded);
-	const int heading_top = corrections_expanded ? 108 + personal_height : 36;
-	PlaceControl(effects_label, 0, heading_top, SIDEBAR_WIDTH, 36);
-	const int list_top = heading_top + 36;
-	const int available = CLIENT_HEIGHT - list_top - 24;
-	const int wanted_height = static_cast<int>(CreativeOrder().size()) * effects::ROW_HEIGHT;
-	const int effect_height = wanted_height <= available ? wanted_height :
-		std::max(1, (available - 24) / effects::ROW_HEIGHT) * effects::ROW_HEIGHT + 24;
-	place_list(effect_list, list_top, effect_height, effects_expanded);
-	PlaceControl(order_hint, 0, list_top + effect_height + 6, SIDEBAR_WIDTH, 18);
+	                                     effects::ROW_HEIGHT, CLIENT_HEIGHT / 3 - PERSONAL_TOP);
+	place_list(windows_effect_list, PERSONAL_TOP, personal_height, corrections_expanded);
+	const int heading_top = corrections_expanded ? PERSONAL_TOP + personal_height : HEADING_HEIGHT;
+	PlaceControl(effects_label, 0, heading_top, SIDEBAR_WIDTH, HEADING_HEIGHT);
+	const int list_top = heading_top + HEADING_HEIGHT;
+	const int footer_top = CLIENT_HEIGHT - FOOTER_HEIGHT;
+	place_list(effect_list, list_top, footer_top - list_top, effects_expanded);
+	PlaceControl(order_hint, 0, footer_top, SIDEBAR_WIDTH, FOOTER_HEIGHT);
 	PlaceControl(test_note, 20, settings_page ? 480 : 500, 180, settings_page ? 82 : 62);
 	const auto width = [&](HWND control, int minimum = 64, int maximum = 240)
 	{
