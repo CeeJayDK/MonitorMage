@@ -1,14 +1,20 @@
 MonitorMage - beta test steps
-First beta release - package 0.111.2; application version 0.111.0
+Beta 2 - package 0.133.1, application version 0.133.0
 
 Try the sections that match how you normally use your computer. You do not
 need a second monitor or an HDR display to help test.
 
+If you only have a few minutes, apply Gentle contrast, take one screenshot,
+then choose Exit from the tray menu. Check that the screenshot includes
+the look and that your screen goes back to its original colors after Exit.
+
 1. TRY A LOOK
    Open MonitorMage and choose Gentle contrast from the top dropdown.
-   Turn master power off and on to compare. Open another effect and check
-   that its own switch and settings work. Watch for flashing sliders or
-   black/copied areas below the drawn monitor.
+   Turn its effect switch off, then move Contrast to enable it again.
+   Turn it off again and try Reset. It should stay off. Turn Contrast
+   back on and use the Effects switch to pause and resume your look.
+   Press Ctrl+Shift+Print Screen or choose Take screenshot from the tray
+   menu. Open the saved file and check that it includes your look.
 
 2. TRY BLACK AND WHITE
    Choose Red filter B&W. Open Channel mixer and change Red, Green and Blue.
@@ -28,6 +34,8 @@ need a second monitor or an HDR display to help test.
 4. CHECK THE WINDOW SIZE
    At your usual resolution and Windows text/app scaling, open Settings and
    Application profiles. Check that text fits and buttons remain reachable.
+   Hover over the Effects list and scroll it with the mouse wheel while
+   focus is on another control.
    If you normally switch resolutions or move windows between monitors, try
    that too. Small desktops should get scrollbars. Use Tab to reach a control
    and check that it scrolls into view. Returning to a larger desktop should
@@ -75,7 +83,7 @@ sharing: it includes display details and running program names.
 
 
 
-EXPERIMENTAL GAMUT EXPANSION (0.116.0 DEVELOPMENT BUILD)
+EXPERIMENTAL GAMUT EXPANSION
 
 - On an HDR display outside clone mode, compare 0%, 25% and 100% using a
   colorful picture with some grays. Colors should get richer, grays stay neutral.
@@ -87,9 +95,9 @@ EXPERIMENTAL GAMUT EXPANSION (0.116.0 DEVELOPMENT BUILD)
 - Report brief flashes, leftover color changes, or any fullscreen games that
   skip the effect. Include the app version and display setup.
 
-EXPERIMENTAL SRGB CLAMP (0.120.0)
+EXPERIMENTAL SRGB CLAMP
 
-1. Use the LG alone in SDR, with its native/wide color mode selected.
+1. Use a wide-gamut display in SDR, with its native color mode selected.
 2. Turn other color tools and creative effects off for the first comparison.
 3. Select sRGB clamp, choose Display report (EDID), and turn it on.
 4. Compare a colorful ordinary picture and a gray gradient. Colors should look
@@ -100,5 +108,4 @@ EXPERIMENTAL SRGB CLAMP (0.120.0)
 7. Switch Windows HDR on, then off. The clamp should pause in HDR and return
    in SDR. Check that its settings are remembered after restarting MonitorMage.
 
-The color math and simulated profile restoration tests pass. These physical
-checks still need a visual comparison; precise accuracy needs a measured profile.
+If your display already limits ordinary SDR colors to sRGB, skip this test.

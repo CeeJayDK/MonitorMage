@@ -1,5 +1,5 @@
 MonitorMage - Read me
-Development build 0.133.0 - Effects switch and slider auto-enable
+Beta 2 - package 0.133.1, application version 0.133.0
 
 MonitorMage changes the colors and brightness of your screen. It stays near
 the Windows clock so you can leave your chosen look on while using other apps.
@@ -193,8 +193,8 @@ EXPERIMENTAL GAMUT EXPANSION
 
 1. Turn Windows HDR on and choose your display below the graph.
 2. Scroll down Effects and click Gamut expansion.
-3. Turn it on, try 25% strength and release the slider.
-4. Use Bypass look to compare, then Save as to keep your look.
+3. Set Strength to 25% and release the slider.
+4. Use the Effects switch to compare, then Save as to keep your look.
 
 This changes all content on that HDR display and pauses in SDR. It needs a
 compatible driver and display color profile outside clone mode. Other HDR
@@ -210,9 +210,9 @@ unrelated display. See RECOVERY_TESTS.txt for the remaining visual checks.
 
 EFFECTS SIDEBAR
 
-Click Corrections or Effects to fold or unfold the list. If a list is too long,
-use its small up/down bars or your mouse wheel. The arrow keys also keep the
-selected effect in view. Folding a list does not turn its adjustments off.
+Click the Corrections or Effects heading to fold or unfold the list. If a
+list is too long, click its up/down bars or hover over it and scroll with
+the mouse wheel. The arrow keys also keep the selected effect in view.
 
 SRGB CLAMP (EXPERIMENTAL)
 

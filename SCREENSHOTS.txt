@@ -27,6 +27,6 @@ Saving a screenshot does not change your screen settings. Windows may briefly
 outline the display while capturing it. Protected content and some fullscreen
 games may prevent capture. Try borderless or windowed mode if necessary.
 
-Screenshots are a new development feature. Please compare saved pictures with
+Screenshots are new in Beta 2. Please compare saved pictures with
 your game, especially when using Saturation, Channel mixer or Windows filters,
 and report any missing or doubled color changes.

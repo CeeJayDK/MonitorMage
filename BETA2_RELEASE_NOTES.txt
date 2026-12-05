@@ -1,0 +1,32 @@
+MonitorMage Beta 2
+Package 0.133.1 - application version 0.133.0
+
+MonitorMage changes the colors and brightness of your screen from the
+Windows tray. I'd like to hear how this beta works on different PCs,
+especially with a different graphics card or Windows version.
+
+What's new since Beta 1
+
+- Take SDR and HDR screenshots with your look included. HDR captures can
+  also save an SDR copy for sharing. The shutter sound is optional.
+- Try experimental Gamut expansion for richer colors on compatible HDR
+  displays, or sRGB clamp for more natural SDR colors on a wide-gamut display.
+- Pause or resume your whole look with the Effects switch. Moving a slider
+  turns on its effect. Reset keeps its switch as it was.
+- Fold Corrections or Effects and scroll either list just by hovering over it.
+  Color effects have a color chart in the preview for easier comparisons.
+- MonitorMage rechecks adjustments after display changes and waking. The tray
+  icon also recovers if Windows temporarily rejects an update.
+
+Getting started
+
+Exit any running copy of MonitorMage, extract the ZIP, then open MonitorMage.exe.
+Start with Read me.txt. For a quick test, choose Gentle contrast, take a
+screenshot, and use Exit from the tray. Check that the saved image includes
+the look and that your screen goes back to its original colors.
+
+Gamut expansion and sRGB clamp are experimental. A strong gamut expansion
+setting can clip vivid colors in SDR screenshot copies. Some fullscreen
+games may skip color effects or block screenshots. See Test checklist.txt
+for more ways to help. If you report a problem, include your Windows version,
+graphics card, display, and whether HDR was on.
