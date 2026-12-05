@@ -6,6 +6,10 @@
 #include "window_geometry.h"
 namespace ui
 {
+// App-specific WM_HSCROLL codes sent by the slider reset gesture.
+inline constexpr UINT SLIDER_RESET = 0x100;
+inline constexpr UINT SLIDER_RESET_AFTER_AUTO_ENABLE = 0x101;
+void MarkSliderAutoEnabled(HWND slider);
 inline constexpr COLORREF THEME_BACKGROUND = RGB(37, 39, 43);
 inline constexpr COLORREF THEME_SURFACE = RGB(46, 49, 54);
 inline constexpr COLORREF THEME_SIDEBAR = RGB(43, 46, 51);

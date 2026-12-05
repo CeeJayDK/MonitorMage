@@ -622,8 +622,8 @@ int RunEffectUiTest()
 			return 74;
 		SendMessageW(contrast_slider, TBM_SETPOS, TRUE, 17);
 		SendMessageW(main_window, WM_HSCROLL, TB_THUMBPOSITION, reinterpret_cast<LPARAM>(contrast_slider));
-		if (contrast_enabled || CurrentPreset(preset_role::Look).current.Contrast != 17 ||
-		    CurrentSettings().Contrast != 0)
+		if (!contrast_enabled || CurrentPreset(preset_role::Look).current.Contrast != 17 ||
+		    CurrentSettings().Contrast != ContrastAmount())
 			return 75;
 		SendMessageW(effect_list, LB_SETTOPINDEX, 0, 0);
 		SendMessageW(effect_list, WM_LBUTTONDOWN, MK_LBUTTON,
@@ -648,12 +648,12 @@ int RunEffectUiTest()
 			SendMessageW(correction_list, WM_SYSKEYDOWN, VK_DOWN, 0);
 		if (!correction_first || effect_order.front() != 1 || selected_effect != effect::HdrGamma)
 			return 79;
-		// New effects retain disabled parameters, own their role, and survive save/load.
+		// Slider edits enable the effect and the edited values survive save/load.
 		choose(effect::ColorBalance);
 		click(effect::ColorBalance);
 		edit(0, 85);
 		if (selected_effect != effect::ColorBalance || SelectedPresetRole() != 0 ||
-		    CurrentPreset(preset_role::Look).current.Adjustments.BalanceEnabled ||
+		    !CurrentPreset(preset_role::Look).current.Adjustments.BalanceEnabled ||
 		    CurrentPreset(preset_role::Look).current.Adjustments.Balance[color::BALANCE_RED] != 85)
 			return 84;
 		choose(effect::Levels);
@@ -697,7 +697,7 @@ int RunEffectUiTest()
 			             effect::ShadowsHighlights, effect::CustomCurves, effect::Imported1dLut, effect::HdrGamma };
 		InitializePresets();
 		RefreshInterface();
-		if (CurrentPreset(preset_role::Look).current != saved || effect_order != saved_order || contrast_enabled)
+		if (CurrentPreset(preset_role::Look).current != saved || effect_order != saved_order || !contrast_enabled)
 			return 81;
 		SendMessageW(main_window, WM_COMMAND, ID_SETTINGS_PAGE, 0);
 		if (!settings_page || !(GetWindowLongPtrW(effect_list, GWL_STYLE) & WS_VISIBLE) ||
@@ -1966,6 +1966,60 @@ static int TestSliderInputStability()
 	return 0;
 }
 
+static int TestEffectsPowerAndSliderEnable()
+{
+	const bool hdr_was_enabled = hdr_fix_enabled;
+	selected_effect = effect::Saturation;
+	auto& look = CurrentPreset(preset_role::Look).current;
+	look.SaturationEnabled = false;
+	look.Saturation = 80;
+	bypassed = false;
+	RefreshInterface();
+	if (SendMessageW(effects_power, BM_GETCHECK, 0, 0) != BST_CHECKED ||
+	    NextTabStop(effects_label, false) != effects_power)
+		return 284;
+	SendMessageW(main_window, WM_COMMAND, ID_EFFECTS_POWER, reinterpret_cast<LPARAM>(effects_power));
+	if (!IsLookBypassed() || SendMessageW(effects_power, BM_GETCHECK, 0, 0) != BST_UNCHECKED)
+		return 285;
+	const HWND slider = adjustment_sliders[0];
+	SendMessageW(slider, WM_RBUTTONUP, 0, 0);
+	if (look.SaturationEnabled || look.Saturation != 100)
+		return 286;
+	RECT channel {};
+	SendMessageW(slider, TBM_GETCHANNELRECT, 0, reinterpret_cast<LPARAM>(&channel));
+	const LPARAM point = MAKELPARAM(channel.right - 2, (channel.top + channel.bottom) / 2);
+	SendMessageW(slider, WM_LBUTTONDOWN, MK_LBUTTON, point);
+	// Provide the native track-click notification in the hidden fixture.
+	SendMessageW(slider, TBM_SETPOS, TRUE, 110);
+	SendMessageW(main_window, WM_HSCROLL, TB_PAGEUP, reinterpret_cast<LPARAM>(slider));
+	SendMessageW(slider, WM_LBUTTONUP, 0, point);
+	if (!look.SaturationEnabled || look.Saturation == 100)
+		return 287;
+	SendMessageW(slider, WM_LBUTTONDBLCLK, MK_LBUTTON, point);
+	SendMessageW(slider, WM_LBUTTONUP, 0, point);
+	if (look.SaturationEnabled || look.Saturation != 100 || !IsLookBypassed())
+		return 288;
+	SendMessageW(slider, WM_KEYDOWN, VK_RIGHT, 0);
+	SendMessageW(slider, WM_KEYUP, VK_RIGHT, 0);
+	if (!look.SaturationEnabled || look.Saturation == 100 || !IsLookBypassed())
+		return 289;
+	SendMessageW(main_window, WM_COMMAND, ID_RESET, 0);
+	if (!look.SaturationEnabled || look.Saturation != 100)
+		return 290;
+	SendMessageW(main_window, WM_COMMAND, ID_BYPASS, 0);
+	if (IsLookBypassed() || SendMessageW(effects_power, BM_GETCHECK, 0, 0) != BST_CHECKED ||
+	    !look.SaturationEnabled || hdr_fix_enabled != hdr_was_enabled)
+		return 291;
+	selected_effect = effect::ContrastCurves;
+	contrast_enabled = false;
+	RefreshInterface();
+	SendMessageW(pivot_slider, WM_KEYDOWN, VK_RIGHT, 0);
+	SendMessageW(pivot_slider, WM_KEYUP, VK_RIGHT, 0);
+	if (!contrast_enabled || !look.ContrastEnabled)
+		return 292;
+	return 0;
+}
+
 static int TestComboPopupPainting(HDC screen, HDC buffer)
 {
 	COMBOBOXINFO combo_info { sizeof(combo_info) };
@@ -2279,7 +2333,8 @@ int RunSurfaceUiTest()
 		                   TestNativeControlPainting,
 		                   TestPopupsAndCaptionMenu,
 		                   TestProfileEditorWindow,
-		                   TestFontChange };
+		                   TestFontChange,
+		                   TestEffectsPowerAndSliderEnable };
 	for (const Check check : checks)
 		if (const int failure = check())
 			return failure;

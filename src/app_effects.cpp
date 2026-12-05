@@ -23,6 +23,19 @@ bool& AdjustmentEnabled(int effect)
 	}
 }
 
+bool& CreativeEffectEnabled(int effect)
+{
+	auto& look = CurrentPreset(preset_role::Look).current;
+	switch (effect)
+	{
+		case effect::ContrastCurves: return contrast_enabled;
+		case effect::Saturation: return look.SaturationEnabled;
+		case effect::ChannelMixer: return look.MonochromeEnabled;
+		case effect::GamutExpansion: return look.GamutEnabled;
+		default: return AdjustmentEnabled(effect);
+	}
+}
+
 void ToggleEffect(int effect)
 {
 	if (effect == effect::SrgbClamp)
@@ -43,33 +56,13 @@ void ToggleEffect(int effect)
 		RefreshInterface();
 		return;
 	}
-	if (effect == effect::GamutExpansion)
-	{
-		auto& look = CurrentPreset(preset_role::Look).current;
-		look.GamutEnabled = !look.GamutEnabled;
-		OnPresetEdited(preset_role::Look);
-		ApplyLiveCorrections();
-		RefreshInterface();
-		return;
-	}
-	if (effect >= effect::Saturation)
-	{
-		auto& look = CurrentPreset(preset_role::Look).current;
-		auto& enabled = effect == effect::Saturation ? look.SaturationEnabled : look.MonochromeEnabled;
-		enabled = !enabled;
-		OnPresetEdited(preset_role::Look);
+	auto& enabled = effect == effect::HdrGamma ? hdr_fix_enabled : CreativeEffectEnabled(effect);
+	enabled = !enabled;
+	OnPresetEdited(effect == effect::HdrGamma ? preset_role::Correction : preset_role::Look);
+	if (effect == effect::Saturation || effect == effect::ChannelMixer)
 		SyncColorMatrix();
-		RefreshInterface();
-		return;
-	}
-	if (effect == effect::ContrastCurves)
-		contrast_enabled = !contrast_enabled;
-	else if (effect == effect::HdrGamma)
-		hdr_fix_enabled = !hdr_fix_enabled;
 	else
-		AdjustmentEnabled(effect) = !AdjustmentEnabled(effect);
-	OnPresetEdited(effect == effect::HdrGamma ? 1 : 0);
-	ApplyLiveCorrections();
+		ApplyLiveCorrections();
 	RefreshInterface();
 }
 

@@ -7,7 +7,7 @@ std::vector<HWND> TabStopControls()
 {
 	// Sidebar, then the right pane in reading order. The graph is an input
 	// only for curve editing, between the monitor's upper and lower buttons.
-	std::vector<HWND> order { corrections_heading, correction_list, windows_effect_list, effects_label, effect_list,
+	std::vector<HWND> order { corrections_heading, correction_list, windows_effect_list, effects_label, effects_power, effect_list,
 		                      preset_choice,   autosave_control,    save_preset_button,
 		                      save_as_button,  export_button,       revert_preset_button };
 	if (settings_page)
@@ -190,16 +190,18 @@ static void RefreshEffectLists(int source_index, bool valid)
 		corrections_requested && !power_suspended && !hdr_pending && profile_action != applications::Action::Disable &&
 		profile_action != applications::Action::PauseHdr && valid && display_sources[source_index].supported &&
 		(display_sources[source_index].hdr || CurrentPreset(preset_role::Correction).current.ApplyInSdr);
-	std::array<bool, effect::Count> enabled { contrast_enabled, hdr_fix_enabled };
-	for (int i = 2; i < 8; ++i)
-		enabled[i] = AdjustmentEnabled(i);
-	enabled[effect::Saturation] = CurrentPreset(preset_role::Look).current.SaturationEnabled;
-	enabled[effect::GamutExpansion] = CurrentPreset(preset_role::Look).current.GamutEnabled;
-	enabled[effect::ChannelMixer] = CurrentPreset(preset_role::Look).current.MonochromeEnabled;
-	const bool gamut_powered = corrections_requested && !IsLookBypassed() && !power_suspended && !hdr_pending &&
+	std::array<bool, effect::Count> enabled {};
+	const auto creative_order = CreativeOrder();
+	for (int effect : creative_order)
+		enabled[effect] = CreativeEffectEnabled(effect);
+	enabled[effect::HdrGamma] = hdr_fix_enabled;
+	const bool look_bypassed = IsLookBypassed();
+	const bool look_powered = corrections_requested && !look_bypassed;
+	const bool gamut_powered = look_powered && !power_suspended && !hdr_pending &&
 		profile_action != applications::Action::Disable && valid && display_sources[source_index].hdr &&
 		live_session.GamutIssue().empty();
-	effects::Update(effect_list, CreativeOrder(), enabled, false, selected_effect, corrections_requested, gamut_powered);
+	ui::ToggleButton(effects_power, !look_bypassed, corrections_requested);
+	effects::Update(effect_list, creative_order, enabled, false, selected_effect, look_powered, gamut_powered);
 	enabled[effect::SrgbClamp] = valid && ClampForOutput(display_sources[source_index]).Enabled;
 	const bool clamp_powered = corrections_requested && live_session.IsClampActive() && !power_suspended && !hdr_pending;
 	effects::Update(correction_list, { effect::HdrGamma, effect::SrgbClamp }, enabled, profile_action == applications::Action::PauseHdr, selected_effect,
@@ -223,7 +225,7 @@ static void RefreshEffectLists(int source_index, bool valid)
 	                 : selected_effect == effect::HdrGamma   ? correction_powered
 	                 : selected_effect == effect::SrgbClamp ? clamp_powered
 	                 : selected_effect == effect::GamutExpansion ? gamut_powered
-	                                                         : corrections_requested);
+	                                                         : look_powered);
 	SetControlVisible(selected_effect_toggle, !settings_page);
 	SetControlVisible(reset_button, !settings_page && (selected_effect < effect::FirstWindows ||
 	                                                   selected_effect == effect::NightLight ||
@@ -483,6 +485,8 @@ static std::wstring BuildStatusText(bool applying)
 	status_error = live_error;
 	if (!live_error && live_session.IsActive() && !applying)
 		status_text = L"Ready. No adjustments are changing the picture.";
+	if (!live_error && corrections_requested && IsLookBypassed())
+		status_text = L"Effects paused. Monitor corrections can still be active.";
 	if (!render_only && !hotkey_message.empty())
 		status_text += L" " + hotkey_message;
 	if (!live_error && !preset_message.empty())
@@ -747,7 +751,7 @@ void LayoutEditorControls()
 	       save_as_button,    open_preset_button, autosave_control,   revert_preset_button, profiles_button,
 	       active_look_label, order_hint })
 		SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font), TRUE);
-	for (HWND control : { correction_list, windows_effect_list, effects_label })
+	for (HWND control : { correction_list, windows_effect_list, effects_label, effects_power })
 		SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font), TRUE);
 	// Presets and their actions belong to the right pane; the sidebar is the stack.
 	PlaceControl(preset_choice, 198, 21, 244, 240);
@@ -783,7 +787,9 @@ void LayoutEditorControls()
 	                                     effects::ROW_HEIGHT, CLIENT_HEIGHT / 3 - PERSONAL_TOP);
 	place_list(windows_effect_list, PERSONAL_TOP, personal_height, corrections_expanded);
 	const int heading_top = corrections_expanded ? PERSONAL_TOP + personal_height : HEADING_HEIGHT;
-	PlaceControl(effects_label, 0, heading_top, SIDEBAR_WIDTH, HEADING_HEIGHT);
+	constexpr int SWITCH_WIDTH = 38;
+	PlaceControl(effects_label, 0, heading_top, SIDEBAR_WIDTH - SWITCH_WIDTH, HEADING_HEIGHT);
+	PlaceControl(effects_power, SIDEBAR_WIDTH - SWITCH_WIDTH, heading_top, SWITCH_WIDTH, HEADING_HEIGHT);
 	const int list_top = heading_top + HEADING_HEIGHT;
 	const int footer_top = CLIENT_HEIGHT - FOOTER_HEIGHT;
 	place_list(effect_list, list_top, footer_top - list_top, effects_expanded);

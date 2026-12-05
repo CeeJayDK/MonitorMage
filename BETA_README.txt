@@ -1,5 +1,5 @@
 MonitorMage - Read me
-Development build 0.132.0 - easier sidebar scrolling
+Development build 0.133.0 - Effects switch and slider auto-enable
 
 MonitorMage changes the colors and brightness of your screen. It stays near
 the Windows clock so you can leave your chosen look on while using other apps.
@@ -53,8 +53,9 @@ TRY AND SAVE A LOOK
    Grayscale or Red filter B&W.
 2. Click an effect's name on the left to open its settings. Its switch turns
    that effect on or off. You can combine several effects.
-3. Move the sliders. The small mark on each track shows its default value.
-   Right-click or double-click a slider to reset that one value.
+3. Move a slider to adjust and turn on its effect. The small mark on each
+   track shows its default value. Right-click or double-click to reset the
+   value and keep the effect's on/off setting.
 4. Click Save as, enter a name and save your new look.
 5. Use Save to keep later changes to that look. With Autosave checked, changes
    are saved automatically. Leave it unchecked if you want to experiment
@@ -117,8 +118,9 @@ Windows does not offer its own Night light option.
 5. Use the display selector on this page and its inclusion checkbox to choose
    which displays receive Night light. Duplicated screens change together.
 
-Bypass look pauses your creative effects but keeps Night light and monitor
-corrections. Master power pauses MonitorMage's adjustments, including Night light.
+The switch next to Effects does the same thing as Bypass look. Use it to pause
+or resume your creative effects while keeping Night light and monitor corrections.
+Master power pauses MonitorMage's adjustments, including Night light.
 Night light settings are kept separately from shared looks.
 If Windows Night light is also on, the two warmth adjustments can add together.
 Windows Color filters has its own switch under Corrections. It is a Windows

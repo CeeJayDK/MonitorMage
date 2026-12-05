@@ -93,6 +93,7 @@ constexpr int ID_START_WITH_WINDOWS = 134;
 constexpr int ID_START_MINIMIZED = 154;
 constexpr int ID_SAVE_DIAGNOSTICS = 155;
 constexpr int ID_SCREENSHOT = 156, ID_SCREENSHOT_SETTINGS = 157;
+constexpr int ID_EFFECTS_POWER = 158;
 constexpr int ID_CORRECTION_LAYERS = 135;
 constexpr int ID_ORDER_HINT = 136;
 constexpr int ID_SELECTED_EFFECT_TOGGLE = 137;
@@ -112,7 +113,7 @@ inline HINSTANCE app_instance;
 inline app_icons::Cache icon_cache;
 inline HWND main_window, effect_list, contrast_slider, pivot_slider, white_slider, gamma_choice, gamma_other,
 	curve_canvas;
-inline HWND correction_list, windows_effect_list, effects_label;
+inline HWND correction_list, windows_effect_list, effects_label, effects_power;
 inline bool corrections_expanded = true, effects_expanded = true;
 inline HWND selected_effect_toggle, saturation_report_button;
 inline HWND effect_title, effect_description, amount_label, pivot_label, white_label, gamma_label, status_label,
@@ -365,6 +366,7 @@ void ShowProfiles(bool hidden = false);
 // ---- app_effects.cpp ----
 
 bool& AdjustmentEnabled(int effect);
+bool& CreativeEffectEnabled(int effect);
 void ToggleEffect(int effect);
 void MoveEffect(int effect, int target);
 void MoveCreative(int effect, int target);

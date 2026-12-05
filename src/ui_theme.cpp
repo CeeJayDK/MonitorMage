@@ -126,6 +126,7 @@ struct SliderClicks
 	POINT point {};
 	DWORD time = 0;
 	bool candidate = false, tracking = false, suppress_up = false;
+	bool auto_enabled = false;
 };
 
 LRESULT CALLBACK SliderResetProc(HWND slider, UINT message, WPARAM w_param, LPARAM l_param, UINT_PTR, DWORD_PTR ref)
@@ -142,11 +143,15 @@ LRESULT CALLBACK SliderResetProc(HWND slider, UINT message, WPARAM w_param, LPAR
 		return std::abs(point.x - clicks.point.x) <= GetSystemMetrics(SM_CXDOUBLECLK) / 2 &&
 		       std::abs(point.y - clicks.point.y) <= GetSystemMetrics(SM_CYDOUBLECLK) / 2;
 	};
+	const bool matched_click = (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK) && clicks.candidate &&
+	                           GetTickCount() - clicks.time <= GetDoubleClickTime() && close();
+	const bool restore_disabled = matched_click && clicks.auto_enabled;
 	bool double_click = message == WM_LBUTTONDBLCLK;
 	if (message == WM_LBUTTONDOWN)
 	{
-		double_click = clicks.candidate && GetTickCount() - clicks.time <= GetDoubleClickTime() && close();
+		double_click = matched_click;
 		clicks.candidate = false;
+		clicks.auto_enabled = false;
 		clicks.point = point;
 		clicks.time = GetTickCount();
 		clicks.tracking = !double_click;
@@ -164,7 +169,7 @@ LRESULT CALLBACK SliderResetProc(HWND slider, UINT message, WPARAM w_param, LPAR
 		clicks.tracking = false;
 		clicks.point = point;
 	}
-	if (message == WM_CANCELMODE || message == WM_KILLFOCUS)
+	if (message == WM_CANCELMODE || message == WM_KILLFOCUS || message == WM_KEYDOWN || message == WM_MOUSEWHEEL)
 		clicks.candidate = clicks.tracking = false;
 	if (message == WM_RBUTTONDOWN)
 		return 0;
@@ -176,7 +181,8 @@ LRESULT CALLBACK SliderResetProc(HWND slider, UINT message, WPARAM w_param, LPAR
 			if (const auto marker = reinterpret_cast<INT_PTR>(GetPropW(slider, L"LutSliderDefault")))
 			{
 				SendMessageW(slider, TBM_SETPOS, TRUE, marker - 32769);
-				SendMessageW(GetParent(slider), WM_HSCROLL, TB_ENDTRACK, reinterpret_cast<LPARAM>(slider));
+				const UINT action = double_click && restore_disabled ? SLIDER_RESET_AFTER_AUTO_ENABLE : SLIDER_RESET;
+				SendMessageW(GetParent(slider), WM_HSCROLL, action, reinterpret_cast<LPARAM>(slider));
 			}
 		return 0;
 	}
@@ -1390,14 +1396,17 @@ void PaintControl(HWND window, HDC dc)
 				RestoreDC(dc, saved);
 		}
 	} clip(dc, rect);
-	FillRect(dc, &rect, bg.value);
+	const bool toggle = GetPropW(window, L"LutToggle") != nullptr;
+	const auto surface = toggle ? reinterpret_cast<HBRUSH>(SendMessageW(GetParent(window), WM_CTLCOLORBTN,
+		                       reinterpret_cast<WPARAM>(dc), reinterpret_cast<LPARAM>(window))) : bg.value;
+	FillRect(dc, &rect, surface ? surface : bg.value);
 	auto font = reinterpret_cast<HFONT>(SendMessageW(window, WM_GETFONT, 0, 0));
 	const auto old_font = SelectObject(dc, font);
 	SetBkMode(dc, TRANSPARENT);
 	const bool enabled = IsWindowEnabled(window) != FALSE, focused = GetFocus() == window;
 	const bool hover = GetPropW(window, L"LutThemeHover") != nullptr;
 	SetTextColor(dc, enabled ? THEME_TEXT : THEME_MUTED);
-	if (GetPropW(window, L"LutToggle"))
+	if (toggle)
 	{
 		const bool on = SendMessageW(window, BM_GETCHECK, 0, 0) == BST_CHECKED;
 		const bool powered = GetPropW(window, L"LutToggleUnpowered") == nullptr;
@@ -1961,6 +1970,17 @@ void ConfigureSlider(HWND window, int default_value, wchar_t thumb_letter)
 	else
 		RemovePropW(window, L"LutSliderLetter");
 	InvalidateRect(window, nullptr, FALSE);
+}
+
+void MarkSliderAutoEnabled(HWND slider)
+{
+	DWORD_PTR state = 0;
+	if (GetWindowSubclass(slider, SliderResetProc, 11, &state))
+	{
+		auto& clicks = *reinterpret_cast<SliderClicks*>(state);
+		// A track click can move the slider before Windows recognizes a double-click.
+		clicks.auto_enabled = clicks.tracking || clicks.candidate;
+	}
 }
 
 void CaptionActions(HWND window, const std::array<CaptionAction, 3>& value)

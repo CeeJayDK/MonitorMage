@@ -158,6 +158,9 @@ void CreateEditorIfNeeded()
 	active_look_label = CreateChildControl(L"STATIC", L"", SS_ENDELLIPSIS | SS_NOPREFIX, ID_ACTIVE_LOOK);
 	corrections_heading = CreateChildControl(L"STATIC", L"Corrections", SS_NOTIFY | WS_TABSTOP, 0);
 	effects_label = CreateChildControl(L"STATIC", L"Effects", SS_NOTIFY | WS_TABSTOP, 0);
+	effects_power = CreateChildControl(L"BUTTON", L"Effects on/off", WS_TABSTOP | BS_AUTOCHECKBOX, ID_EFFECTS_POWER);
+	ui::ToggleButton(effects_power, !IsLookBypassed(), corrections_requested);
+	ui::SetHelpText(effects_power, L"Pause / resume effects");
 	effect_list = CreateChildControl(L"LISTBOX", L"",
 	                                 WS_TABSTOP | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS |
 	                                     LBS_NOINTEGRALHEIGHT,
@@ -419,6 +422,7 @@ static bool IsSidebarColorRequest(UINT message, HWND control)
 {
 	return (message == WM_CTLCOLORSTATIC &&
 	        (control == corrections_heading || control == effects_label || control == order_hint)) ||
+	       (message == WM_CTLCOLORBTN && control == effects_power) ||
 	       (message == WM_CTLCOLORLISTBOX &&
 	        (control == effect_list || control == correction_list || control == windows_effect_list));
 }
@@ -485,27 +489,41 @@ static void FillMonitorTooltip(NMTTDISPINFOW* tip)
 	tip->lpszText = text.data();
 }
 
-static void UpdateSliderDragState(HWND hwnd, WPARAM w_param)
+static void UpdateSliderDragState(HWND hwnd, UINT action, bool reset)
 {
-	if (LOWORD(w_param) == TB_THUMBTRACK && !slider_dragging)
+	if (action == TB_THUMBTRACK && !slider_dragging)
 	{
 		look_dirty_before_drag = CurrentPreset(preset_role::Look).IsDirty();
 		slider_dragging = true;
 		if (selected_effect != effect::NightLight)
 			KillTimer(hwnd, TIMER_PRESET);
 	}
-	if (LOWORD(w_param) == TB_THUMBPOSITION || LOWORD(w_param) == TB_ENDTRACK)
+	if (action == TB_THUMBPOSITION || action == TB_ENDTRACK || reset)
 		slider_dragging = false;
 }
 
-// Copies a moved slider's position into the setting it controls.
-static void StoreAdjustmentSliderValue(WPARAM w_param, LPARAM l_param)
+static void EditCreativeSlider(int effect, HWND slider, int& setting, int value, UINT action)
 {
-	const int index = GetDlgCtrlID(reinterpret_cast<HWND>(l_param)) - ID_ADJUSTMENT_BASE;
+	auto& enabled = CreativeEffectEnabled(effect);
+	if (action == ui::SLIDER_RESET_AFTER_AUTO_ENABLE)
+		enabled = false;
+	else if (action != ui::SLIDER_RESET && value != setting && !enabled)
+	{
+		enabled = true;
+		ui::MarkSliderAutoEnabled(slider);
+	}
+	setting = value;
+	OnPresetEdited(preset_role::Look);
+}
+
+// Copies a moved slider's position into the setting it controls.
+static void StoreAdjustmentSliderValue(HWND slider, UINT action)
+{
+	const int index = GetDlgCtrlID(slider) - ID_ADJUSTMENT_BASE;
 	const auto fields = SliderParameters();
 	if (index >= 0 && static_cast<size_t>(index) < fields.size())
 	{
-		int value = static_cast<int>(SendMessageW(adjustment_sliders[index], TBM_GETPOS, 0, 0));
+		int value = static_cast<int>(SendMessageW(slider, TBM_GETPOS, 0, 0));
 		if (selected_effect == effect::Levels)
 		{
 			if (index % 2 == 0)
@@ -513,29 +531,35 @@ static void StoreAdjustmentSliderValue(WPARAM w_param, LPARAM l_param)
 			else
 				value = std::max(value, *fields[index - 1].value + 5);
 		}
-		*fields[index].value = value;
 		if (selected_effect == effect::NightLight)
 		{
-			if (!render_only && LOWORD(w_param) != TB_THUMBTRACK)
+			*fields[index].value = value;
+			if (!render_only && action != TB_THUMBTRACK)
 				PersistPresetChoices();
 			UpdateNightLightSchedule();
 		}
 		else
-			OnPresetEdited(preset_role::Look);
+			EditCreativeSlider(selected_effect, slider, *fields[index].value, value, action);
 	}
 }
 
 static void OnSliderMoved(HWND hwnd, WPARAM w_param, LPARAM l_param)
 {
-	UpdateSliderDragState(hwnd, w_param);
-	StoreAdjustmentSliderValue(w_param, l_param);
-	contrast_position = static_cast<int>(SendMessageW(contrast_slider, TBM_GETPOS, 0, 0));
-	pivot_position = static_cast<int>(SendMessageW(pivot_slider, TBM_GETPOS, 0, 0));
-	white_position = static_cast<int>(SendMessageW(white_slider, TBM_GETPOS, 0, 0));
-	if (reinterpret_cast<HWND>(l_param) == contrast_slider || reinterpret_cast<HWND>(l_param) == pivot_slider)
-		OnPresetEdited(preset_role::Look);
+	const HWND slider = reinterpret_cast<HWND>(l_param);
+	if (!slider)
+		return;
+	const UINT action = LOWORD(w_param);
+	const bool reset = action == ui::SLIDER_RESET || action == ui::SLIDER_RESET_AFTER_AUTO_ENABLE;
+	UpdateSliderDragState(hwnd, action, reset);
+	if (slider == contrast_slider || slider == pivot_slider)
+		EditCreativeSlider(effect::ContrastCurves, slider, slider == contrast_slider ? contrast_position : pivot_position,
+		                   static_cast<int>(SendMessageW(slider, TBM_GETPOS, 0, 0)), action);
+	else if (slider == white_slider)
+		white_position = static_cast<int>(SendMessageW(slider, TBM_GETPOS, 0, 0));
+	else
+		StoreAdjustmentSliderValue(slider, action);
 	RefreshInterface();
-	ScheduleAdjustmentApply(LOWORD(w_param) == TB_ENDTRACK);
+	ScheduleAdjustmentApply(action == TB_ENDTRACK || reset);
 }
 
 // ---- One function for each button or list that needs more than a line or two ----
@@ -1038,6 +1062,7 @@ static void OnCommand(HWND hwnd, WPARAM w_param, LPARAM l_param)
 			if (notification == BN_CLICKED)
 				ToggleCorrections();
 			break;
+		case ID_EFFECTS_POWER:
 		case ID_BYPASS:
 			if (notification == BN_CLICKED)
 				ToggleBypass();
