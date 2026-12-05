@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="MonitorMage: a small Windows tray app for the colors and brightness of your screen, with looks per program and night light.">
+<title>MonitorMage · CeeJay.dk</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+<script src="nav.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header>
+	<div class="wrap">
+		<a class="logo" href="/"><span class="dot"></span>CeeJay.dk</a>
+		<nav class="bar" aria-label="Main">
+			<ul>
+				<li class="has-menu reshade">
+					<button class="bar-item" aria-expanded="false" aria-controls="menu-reshade">ReShade <span class="caret" aria-hidden="true"></span></button>
+					<div class="menu" id="menu-reshade">
+						<ul class="tiles">
+							<li><a class="tile" href="/SweetFX/"><b>SweetFX</b><small>My shader suite</small></a></li>
+							<li><a class="tile" href="/reshade/"><b>ReShade</b><small>My part in it, and how SweetFX fits in</small></a></li>
+							<li><a class="tile" href="https://github.com/CeeJayDK/ReShade-Testing-Initiative"><b>ReShade Testing Initiative</b><small>Editor tools for ReShade FX</small></a></li>
+						</ul>
+					</div>
+				</li>
+				<li class="has-menu tools">
+					<button class="bar-item" aria-expanded="false" aria-controls="menu-tools">Shader tools <span class="caret" aria-hidden="true"></span></button>
+					<div class="menu" id="menu-tools">
+						<ul class="tiles">
+							<li><a class="tile" href="/ShaderBridge/"><b>ShaderBridge</b><small>Port shaders between formats</small></a></li>
+							<li><a class="tile" href="/sopt/"><b>SweetOpt</b><small>Verified shader optimization</small></a></li>
+							<li><a class="tile" href="/sopt/gpu-blueprint/"><b>GPU Blueprint</b><small>Measure shader costs</small></a></li>
+						</ul>
+					</div>
+				</li>
+				<li class="has-menu display">
+					<button class="bar-item" aria-expanded="false" aria-controls="menu-display">Display <span class="caret" aria-hidden="true"></span></button>
+					<div class="menu" id="menu-display">
+						<ul class="tiles">
+							<li><a class="tile" href="/MonitorMage/" aria-current="page"><b>MonitorMage</b><small>Windows display controls</small></a></li>
+							<li><a class="tile" href="/CalibrateColor/"><b>CalibrateColor</b><small>Set up your monitor or TV</small></a></li>
+						</ul>
+					</div>
+				</li>
+				<li class="ascii"><a class="bar-item" href="/Ascii-art/">ASCII art</a></li>
+				<li><a class="bar-item" href="https://github.com/CeeJayDK">GitHub</a></li>
+			</ul>
+		</nav>
+	</div>
+</header>
+
+<main id="main" class="wrap">
+	<section class="hero">
+		<h1>MonitorMage</h1>
+		<p class="lead">A small Windows tray app for changing the colors and brightness of your screen. You can combine effects, save your own looks and switch looks automatically when you use different programs.</p>
+	</section>
+
+	<div class="tiles grid-tiles display">
+		<a class="tile" href="https://github.com/CeeJayDK/MonitorMage/releases/download/v0.111.2-beta.1/MonitorMage-0.111.2-beta1.zip"><b>Download Beta 1 ↓</b><small>MonitorMage-0.111.2-beta1.zip, for 64-bit Windows 10 and 11.</small></a>
+		<a class="tile" href="https://github.com/CeeJayDK/MonitorMage/blob/main/BETA_README.txt"><b>Step-by-step guide</b><small>Everything in the beta, explained step by step.</small></a>
+		<a class="tile" href="https://github.com/CeeJayDK/MonitorMage/issues"><b>Report a problem</b><small>What you did, what happened, and your Windows, graphics card and display.</small></a>
+	</div>
+
+	<figure class="shot">
+		<a href="docs/screenshots/curves.png"><img src="docs/screenshots/curves.png" width="2330" height="1765" alt="MonitorMage editor with Custom curves and separate RGB lines"></a>
+		<figcaption>The editor with example curve settings. Click an effect’s name to open its controls.</figcaption>
+	</figure>
+
+	<div class="text">
+		<h2>Why I made it</h2>
+		<p>I wanted a tool I could leave running quietly while working, gaming or watching movies. MonitorMage uses the color controls already in Windows, so it doesn’t need to inject shaders into games. My aim is to keep it small and efficient.</p>
+		<p>This is <strong>Beta 1</strong>. I would really appreciate feedback, especially from people with different graphics cards, displays and games.</p>
+
+		<h2>Getting started</h2>
+		<ol>
+			<li>Download the ZIP above and extract all of it into a folder you can save files in, such as Documents.</li>
+			<li>Double-click <strong>MonitorMage.exe</strong>. There is no installer, and it doesn’t need .NET.</li>
+			<li>Choose <strong>Gentle contrast</strong> from the dropdown near the top.</li>
+			<li>Click <strong>Contrast curves</strong> on the left and try its slider.</li>
+			<li>Click the power icon to compare with your previous colors.</li>
+		</ol>
+		<p>The switch next to an effect turns it on or off. Clicking its name opens its settings.</p>
+	</div>
+
+	<h2 class="section-head">What it can do</h2>
+	<p class="note">Combine as many as you like, and drag them into a different order.</p>
+	<div class="tiles grid-tiles display">
+		<div class="tile"><b>Contrast curves</b><small>Makes dark and bright tones stand apart, using a smooth curve.</small></div>
+		<div class="tile"><b>Color balance</b><small>Adjusts red, green, blue, warmth and tint.</small></div>
+		<div class="tile"><b>Midtone gamma</b><small>Makes the middle tones brighter or darker.</small></div>
+		<div class="tile"><b>Levels and Shadows/highlights</b><small>Adjusts the dark and bright parts of the picture.</small></div>
+		<div class="tile"><b>Custom curves</b><small>Shape the overall curve, or each color separately.</small></div>
+		<div class="tile"><b>Imported 1D LUT</b><small>Loads color curves saved by other tools.</small></div>
+		<div class="tile"><b>Saturation</b><small>Makes colors weaker or stronger.</small></div>
+		<div class="tile"><b>Channel mixer</b><small>Black-and-white looks, with control over how light each color becomes.</small></div>
+		<div class="tile"><b>HDR gamma</b><small>Adjusts ordinary content while Windows HDR is on.</small></div>
+		<div class="tile"><b>Night light</b><small>Makes the picture warmer, by hand or on a schedule.</small></div>
+	</div>
+
+	<div class="text">
+		<h2>Looks</h2>
+		<p>It comes with example looks such as <strong>Warm glow</strong>, <strong>Cool evening</strong>, <strong>Grayscale</strong> and <strong>Red filter B&amp;W</strong>. Adjust one and click <strong>Save as</strong> to keep it as your own.</p>
+		<p><strong>Bypass look</strong> pauses the creative effects but keeps corrections like Night light. The power button pauses everything MonitorMage does.</p>
+
+		<h2>A look for each program</h2>
+		<p>In <strong>Application profiles</strong> (the diamond icon) you can give a program its own look. When you switch to that program, MonitorMage switches look. When you leave it, your previous look comes back. A rule can also pause the effects, pause HDR gamma or pause MonitorMage for that program.</p>
+	</div>
+	<figure class="shot narrow">
+		<a href="docs/screenshots/profiles.png"><img src="docs/screenshots/profiles.png" width="1262" height="1687" alt="Application profiles window showing example rules for a game and an HDR player"></a>
+		<figcaption>Example rules. Your own programs and looks show up here.</figcaption>
+	</figure>
+
+	<div class="text">
+		<h2>Warmer colors in the evening</h2>
+		<p>Night light makes the screen warmer. Set the warmth, the times it should be on, how many minutes it fades in and out, and which displays it should be used on.</p>
+	</div>
+	<figure class="shot">
+		<a href="docs/screenshots/night-light.png"><img src="docs/screenshots/night-light.png" width="2330" height="1765" alt="Night light controls for warmth, fade time, schedule and display selection"></a>
+	</figure>
+
+	<div class="text">
+		<h2>Running in the tray</h2>
+		<p>Left-click the tray icon to open the editor. Closing the window only hides it; to quit, right-click the tray icon and choose <strong>Exit</strong>. In <strong>Settings</strong> you can make it start with Windows, minimized. Your saved look works before you open the editor.</p>
+		<p>Your settings are in <strong>MonitorMage.ini</strong> next to the program. Keep that file and the <strong>presets</strong> folder if you move it.</p>
+
+		<h2>Requirements and current limits</h2>
+		<ul>
+			<li>64-bit Windows 10 or Windows 11.</li>
+			<li>HDR gamma currently needs a supported <strong>NVIDIA</strong> setup. So far I have tested HDR with a GTX 1660 and an LG OLED B2 on Windows 10.</li>
+			<li>Saturation and Channel mixer affect <strong>all displays</strong>. Some fullscreen games skip them; try the game’s borderless or windowed mode.</li>
+			<li>The other effects use the selected display group. Duplicated displays can share adjustments. Night light has its own display choices.</li>
+			<li>Windows Color filters is a separate Windows setting. MonitorMage’s power button and Exit don’t turn it off.</li>
+			<li>General 3D LUTs, adaptive vibrance and gamut expansion aren’t included.</li>
+		</ul>
+
+		<h2>Source code and license</h2>
+		<p>The source code is on <a href="https://github.com/CeeJayDK/MonitorMage">GitHub</a>, with <a href="https://github.com/CeeJayDK/MonitorMage/blob/main/BUILDING.md">build instructions</a>. You don’t need any of that to use the download.</p>
+		<p>The <a href="https://github.com/CeeJayDK/MonitorMage/blob/main/LICENSE.txt">license</a> allows use and free distribution under its terms. Paid distribution needs my permission. Please keep the full license with copies of the program.</p>
+	</div>
+</main>
+
+<footer>
+	<div class="wrap">
+		<span>© 2026 Christian “CeeJay” Jensen</span>
+		<a href="https://github.com/CeeJayDK">github.com/CeeJayDK</a>
+	</div>
+</footer>
+</body>
+</html>
