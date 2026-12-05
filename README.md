@@ -8,11 +8,11 @@ I wanted a tool I could leave running quietly while working, gaming or watching
 movies. MonitorMage uses existing Windows color controls, so it does not need
 to inject shaders into games. My aim is to keep it small and efficient.
 
-**[Download the first beta](https://github.com/CeeJayDK/MonitorMage/releases/tag/v0.111.2-beta.1)**
+**[Download Beta 2](https://github.com/CeeJayDK/MonitorMage/releases/tag/v0.133.1-beta.2)**
 · [Report a problem](https://github.com/CeeJayDK/MonitorMage/issues)
 · [Step-by-step guide](BETA_README.txt)
 
-This is **Beta 1**. I would appreciate feedback, especially from people using
+This is **Beta 2**. I would appreciate feedback, especially from people using
 different graphics cards, displays and games.
 
 <img src="docs/screenshots/curves.png" alt="MonitorMage editor with Custom curves and separate RGB lines" width="960">
@@ -21,8 +21,8 @@ different graphics cards, displays and games.
 
 ## Get started
 
-1. Open the [beta release page](https://github.com/CeeJayDK/MonitorMage/releases/tag/v0.111.2-beta.1)
-   and download **MonitorMage-0.111.2-beta1.zip** under **Assets**.
+1. Open the [beta release page](https://github.com/CeeJayDK/MonitorMage/releases/tag/v0.133.1-beta.2)
+   and download **MonitorMage-0.133.1-beta2.zip** under **Assets**.
    The source-code ZIP is for building the program yourself.
 2. Extract the whole ZIP into a folder you can save files in, such as Documents.
 3. Double-click **MonitorMage.exe**. There is no installer or .NET requirement.
@@ -31,8 +31,8 @@ different graphics cards, displays and games.
 6. Click the power icon to compare with your previous colors.
 
 On the first run, master power is on and the individual effects are off until
-you choose a look or turn an effect on. The switch beside an effect turns it on
-or off; clicking its name opens its settings.
+you choose a look, use an effect's switch, or move one of its sliders. Click an
+effect's name to open its settings.
 
 ## What can it do?
 
@@ -65,8 +65,8 @@ a different order.
 Right-click or double-click a slider to reset that value. In Custom curves,
 double-click a point to reset it, or right-click the graph to reset the selected curve.
 
-**Bypass look** pauses creative effects while keeping corrections such as Night
-light. The power button pauses MonitorMage's adjustments together. You can set
+The **Effects** switch and **Bypass look** pause creative effects while keeping
+corrections such as Night light. The power button pauses MonitorMage's adjustments together. You can set
 a global bypass shortcut in **Settings**; the tray menu also shows that shortcut.
 
 To share a look, open **Settings > Preset folder** and find its file in
@@ -122,9 +122,7 @@ if the main app crashes. You only need to start MonitorMage.exe once.
   adjustments. Night light has its own display choices.
 - Windows Color filters is a separate Windows setting. MonitorMage's power
   button and Exit do not turn that Windows feature off.
-- General **3D LUTs** and adaptive vibrance are not included.
-  Gamut expansion is experimental in development builds from 0.116.0; it is
-  not part of the first public beta linked above.
+- Import and export support **1D LUTs**, which describe separate RGB curves.
   The graph and LUT export show the separate RGB curves, not matrix effects.
 
 Hardware testing is ongoing. The [test checklist](BETA_CHECKLIST.txt) has short
@@ -133,37 +131,42 @@ with what you did, what happened, the app version, Windows version, graphics
 card and display setup. Please read any diagnostic report before sharing it;
 it can contain display details and program names. Reports are not uploaded automatically.
 
-## Experimental gamut expansion (development build)
+## Save a screenshot with your look
 
-Version 0.116.0 adds **Gamut expansion** with a strength slider. It makes colors
+Press **Ctrl+Shift+Print Screen** or choose **Take screenshot** from the tray
+menu. On an HDR display, MonitorMage can save both an HDR PNG and an SDR copy
+for sharing. See the [screenshot guide](SCREENSHOTS.txt) for the settings.
+
+## Experimental gamut expansion
+
+**Gamut expansion** makes colors
 richer on the selected HDR display while aiming to keep grays unchanged.
 Turn Windows HDR on, scroll down the Effects list, open **Gamut expansion**,
-turn it on and try **25%**. Release the slider to apply the change.
+and try **25%**. Release the slider to apply the change.
 
 This first version affects all content on that display, pauses in SDR, and
 needs a compatible driver and display color profile outside clone mode.
 See the [short guide](GAMUT_EXPANSION.txt) for its current limits.
 
-## Automatic recovery (development build)
+## Automatic recovery
 
-Version 0.118.0 rechecks adjustments after display changes, waking and fullscreen
+MonitorMage rechecks adjustments after display changes, waking and fullscreen
 transitions. If a display is temporarily unavailable, master power stays requested
 and the look waits for that display. A rejected adjustment can be followed by a
 valid edit without toggling power.
 
-The automated checks pass, but actual HDR/SDR, clone/TV-only, sleep and game
-transitions still need visual testing. See [the short checklist](RECOVERY_TESTS.txt).
+See [the short checklist](RECOVERY_TESTS.txt) to try these transitions on your setup.
 
-## Effects sidebar (development build)
+## Effects sidebar
 
-Version 0.119.0 lets you fold Corrections and Effects by clicking their headings.
+Click the Corrections and Effects headings to fold their lists.
 Folding a list keeps its adjustments running. If the list has more rows than the space
 allows, use the small up/down bars or the mouse wheel. Arrow-key navigation also
 keeps the selected effect in view.
 
-## Experimental sRGB clamp (development build)
+## Experimental sRGB clamp
 
-Version 0.120.0 adds **sRGB clamp** under Corrections. It keeps ordinary colors
+Use **sRGB clamp** under Corrections to keep ordinary colors
 natural on a wide-gamut display in SDR mode. Choose the display, then use its
 reported gamut, a manual gamut, or a matrix ICC profile. Its settings stay with
 that display, outside shared looks. It currently needs a single display or
@@ -174,8 +177,7 @@ Extend mode and pauses in HDR. Physical display comparisons are still needed.
 See [BUILDING.md](BUILDING.md) for the build requirements and commands.
 You do not need the source code or developer tools to use the beta download.
 
-The first beta package is **0.111.2**. Its executable displays **0.111.0** because
-the later package revisions changed documentation and licensing, not the program.
+The **0.133.1** Beta 2 package contains the **0.133.0** executable.
 
 ## Credits
 
