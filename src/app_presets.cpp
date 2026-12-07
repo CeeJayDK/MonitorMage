@@ -25,26 +25,32 @@ void ShowPresetError(const std::exception& error)
 	last_preset_error = preset_message;
 }
 
+static std::filesystem::path PortablePresetPath(const std::filesystem::path& path, const std::filesystem::path& folder)
+{
+	if (path.empty())
+		return {};
+	const auto relative = path.lexically_relative(folder);
+	return !relative.empty() && !relative.is_absolute() && *relative.begin() != L".." ? relative : path;
+}
+
 bool PersistPresetChoices()
 {
 	if (render_only && !preset_ui_test)
 		return false;
 	const auto path = SettingsFilePath();
+	const auto folder = std::filesystem::path(path).parent_path();
 	std::wstring text = L"[Hotkey]\r\nBypass=" + std::to_wstring(preferred_shortcut) + L"\r\n\r\n[Presets]\r\n";
 	for (int preset_role = preset_role::Look; preset_role < preset_role::Count; ++preset_role)
 	{
 		auto stored = preset_role == preset_role::Look ? preset_library[preset_role::Look][regular_look_index].path
 		                                               : CurrentPreset(preset_role).path;
-		if (!stored.empty())
-		{
-			const auto relative = stored.lexically_relative(std::filesystem::path(path).parent_path());
-			if (!relative.empty() && !relative.is_absolute() && *relative.begin() != L"..")
-				stored = relative;
-		}
-		const auto value = stored.wstring();
+		const auto value = PortablePresetPath(stored, folder).wstring();
 		text += (preset_role == preset_role::Look ? L"Look=" : L"Correction=") + value + L"\r\n";
 	}
 	text += autosave_enabled ? L"Autosave=1\r\n" : L"Autosave=0\r\n";
+	text += L"\r\n[Favorites]\r\n";
+	for (size_t i = 0; i < favorite_looks.size(); ++i)
+		text += L"Look" + std::to_wstring(i + 1) + L"=" + PortablePresetPath(favorite_looks[i], folder).wstring() + L"\r\n";
 	text += L"\r\n[Startup]\r\nMinimized=" + std::to_wstring(start_minimized) + L"\r\n";
 	text += L"\r\n[Diagnostics]\r\nSaveLogs=" + std::to_wstring(save_diagnostics) + L"\r\n";
 	text += L"\r\n[NightLight]\r\nEnabled=" + std::to_wstring(night_config.Enabled) + L"\r\nScheduled=" +
@@ -125,6 +131,73 @@ size_t ReadPreset(int preset_role, const std::filesystem::path& path)
 		preset_library[preset_role][index] = { std::filesystem::absolute(path), data, data };
 	// An already-open preset keeps its unsaved session draft.
 	return index;
+}
+
+bool SelectPreset(int preset_role, size_t index)
+{
+	try
+	{
+		if (index > 0)
+			ReadPreset(preset_role, preset_library[preset_role].at(index).path);
+	}
+	catch (const std::exception& error)
+	{
+		ShowPresetError(error);
+		RefreshPresetChoice();
+		RefreshInterface();
+		return false;
+	}
+	FlushPresetAutosave();
+	preset_index[preset_role] = index;
+	if (preset_role == preset_role::Look)
+		ManualLookOverride();
+	PersistPresetChoices();
+	LoadPresetControls();
+	RefreshPresetChoice();
+	ReconcileLiveCorrections();
+	RefreshInterface();
+	return true;
+}
+
+bool AddFavoriteLook(const std::filesystem::path& path)
+{
+	if (path.empty() || favorite_looks.size() >= MAX_FAVORITE_LOOKS ||
+	    std::find(favorite_looks.begin(), favorite_looks.end(), path) != favorite_looks.end())
+		return false;
+	favorite_looks.push_back(path);
+	if (PersistPresetChoices())
+		return true;
+	favorite_looks.pop_back();
+	return false;
+}
+
+bool RemoveFavoriteLook(size_t index)
+{
+	if (index >= favorite_looks.size())
+		return false;
+	const auto previous = favorite_looks;
+	favorite_looks.erase(favorite_looks.begin() + index);
+	if (PersistPresetChoices())
+		return true;
+	favorite_looks = previous;
+	return false;
+}
+
+bool ApplyFavoriteLook(size_t index)
+{
+	try
+	{
+		const auto& path = favorite_looks.at(index);
+		if (!std::filesystem::is_regular_file(path))
+			throw std::runtime_error("This favorite look file could not be found");
+		return SelectPreset(preset_role::Look, ReadPreset(preset_role::Look, path));
+	}
+	catch (const std::exception& error)
+	{
+		ShowPresetError(error);
+		RefreshInterface();
+		return false;
+	}
 }
 
 static void AddPresetToLibrary(int preset_role, const std::filesystem::path& path)
@@ -243,8 +316,20 @@ void InitializePresets()
 			ShowPresetError(error);
 		}
 	}
+	favorite_looks.clear();
 	if (!render_only || preset_ui_test)
-		autosave_enabled = GetPrivateProfileIntW(L"Presets", L"Autosave", 0, SettingsFilePath().c_str()) == 1;
+	{
+		const auto settings = SettingsFilePath();
+		autosave_enabled = GetPrivateProfileIntW(L"Presets", L"Autosave", 0, settings.c_str()) == 1;
+		wchar_t value[32768];
+		for (size_t i = 1; i <= MAX_FAVORITE_LOOKS; ++i)
+		{
+			const auto key = L"Look" + std::to_wstring(i);
+			if (GetPrivateProfileStringW(L"Favorites", key.c_str(), L"", value,
+				                         static_cast<DWORD>(std::size(value)), settings.c_str()))
+				favorite_looks.push_back((std::filesystem::path(settings).parent_path() / value).lexically_normal());
+		}
+	}
 	if (!render_only || preset_ui_test)
 		start_minimized = GetPrivateProfileIntW(L"Startup", L"Minimized", 0, SettingsFilePath().c_str()) == 1;
 	if (!render_only || preset_ui_test)

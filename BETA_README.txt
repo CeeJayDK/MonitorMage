@@ -1,5 +1,5 @@
 MonitorMage - Read me
-Beta 2 - package 0.133.1, application version 0.133.0
+Development build 0.134.0 - favorite looks in the tray
 
 MonitorMage changes the colors and brightness of your screen. It stays near
 the Windows clock so you can leave your chosen look on while using other apps.
@@ -44,6 +44,9 @@ OPEN, HIDE OR EXIT
   cannot see it, click the small arrow near the clock to show hidden icons.
 - The window's X hides the editor; MonitorMage keeps running in the tray.
 - Right-click the tray icon and choose Exit to stop MonitorMage.
+- To pin a look, choose a saved look, then right-click the tray icon and open
+  Looks > Manage favorites > Add current look. You can keep three favorites.
+  Pick one under Looks to switch to it. Removing a favorite keeps the saved look.
 - Hover over an icon to see its short label. Tab moves between controls;
   Shift+Tab moves back. Small desktops get scrollbars when needed.
 

@@ -92,11 +92,15 @@ void RetryTrayUpdate()
 		KillTimer(main_window, TIMER_TRAY_RETRY);
 }
 
+static constexpr UINT ID_TRAY_LOOKS = 3000, ID_TRAY_MANAGE_LOOKS = 3001, ID_TRAY_ADD_LOOK = 3002, ID_TRAY_BACK = 3003;
+static constexpr UINT ID_TRAY_LOOK_BASE = 3010;
+
 std::vector<ui::MenuItem> TrayMenuItems()
 {
 	const wchar_t* hdr_status = hdr_state.on ? L"ON" : L"OFF";
 	if (hdr_pending) hdr_status = L"SWITCHING";
 	return { { ID_OPEN, L"Open editor", L"", false, false, true, ui::Glyph::Editor },
+		     { ID_TRAY_LOOKS, L"Looks", L"›", false, false, true, ui::Glyph::Looks },
 		     { ID_SCREENSHOT, L"Take screenshot", ScreenshotShortcutName(), false, false, true, ui::Glyph::Camera },
 		     { ID_APPLICATION_PROFILES, ui::wording::LABEL_APPLICATION_PROFILES, CurrentProfileShortName(),
 		       application_context_active && !foreground_program.IsManualOverride(), false, true, ui::Glyph::Diamond },
@@ -110,6 +114,75 @@ std::vector<ui::MenuItem> TrayMenuItems()
 		     { ID_EXIT, L"Exit", L"", false, true, true, ui::Glyph::Close } };
 }
 
+static bool FavoriteAvailable(const std::filesystem::path& path)
+{
+	std::error_code error;
+	return std::filesystem::is_regular_file(path, error);
+}
+
+// Reuse the tray popup for the two short Looks pages. Both work before the editor opens.
+static bool ShowFavoriteLooks(POINT anchor, HICON icon)
+{
+	bool managing = false;
+	for (;;)
+	{
+		const auto current_path = CurrentPreset(preset_role::Look).path;
+		std::vector<ui::MenuItem> items;
+		if (managing)
+		{
+			const bool saved = !current_path.empty() && FavoriteAvailable(current_path);
+			const bool already_added = std::find(favorite_looks.begin(), favorite_looks.end(), current_path) != favorite_looks.end();
+			const bool full = favorite_looks.size() >= MAX_FAVORITE_LOOKS;
+			const wchar_t* status = !saved ? L"Save a look first" : already_added ? L"Already a favorite" : full ? L"3 favorites" : L"";
+			items.push_back({ ID_TRAY_ADD_LOOK, L"Add current look", status, false, false,
+			                  saved && !already_added && !full, ui::Glyph::Looks });
+		}
+		for (size_t i = 0; i < favorite_looks.size(); ++i)
+		{
+			const auto& path = favorite_looks[i];
+			const bool available = FavoriteAvailable(path);
+			const bool active = available && path == current_path;
+			const auto name = path.stem().wstring();
+			items.push_back({ ID_TRAY_LOOK_BASE + static_cast<UINT>(i), managing ? L"Remove " + name : name,
+			                  !available ? L"Missing" : active && !managing ? L"Selected" : L"", active && !managing,
+			                  false, available || managing, managing ? ui::Glyph::Close : ui::Glyph::Looks });
+		}
+		if (!managing)
+		{
+			if (favorite_looks.empty())
+				items.push_back({ 0, L"No favorite looks yet", L"", false, false, false, ui::Glyph::Looks });
+			items.push_back({ ID_TRAY_MANAGE_LOOKS, L"Manage favorites…", L"", false, true, true, ui::Glyph::Settings });
+		}
+		items.push_back({ ID_TRAY_BACK, L"Back", L"", false, managing, true, ui::Glyph::Revert });
+		const UINT command = ui::ShowTrayPopup(main_window, icon, items, anchor);
+		if (!command)
+			return false;
+		if (command == ID_TRAY_BACK && !managing)
+			return true;
+		if (command == ID_TRAY_BACK || command == ID_TRAY_MANAGE_LOOKS)
+		{
+			managing = !managing;
+			continue;
+		}
+		bool changed = false;
+		if (command == ID_TRAY_ADD_LOOK)
+			changed = AddFavoriteLook(current_path);
+		else if (managing)
+			changed = RemoveFavoriteLook(command - ID_TRAY_LOOK_BASE);
+		else
+			changed = ApplyFavoriteLook(command - ID_TRAY_LOOK_BASE);
+		if (changed)
+		{
+			if (managing)
+				continue;
+			return false;
+		}
+		if (!last_preset_error.empty())
+			MessageBoxW(main_window, last_preset_error.c_str(), L"MonitorMage", MB_OK | MB_ICONWARNING);
+		return false;
+	}
+}
+
 void ShowTrayMenu()
 {
 	if (!render_only)
@@ -120,7 +193,13 @@ void ShowTrayMenu()
 	}
 	POINT point {};
 	GetCursorPos(&point);
-	const UINT command = ui::ShowTrayPopup(main_window, IconForState(SM_CXSMICON), TrayMenuItems(), point);
+	const HICON icon = IconForState(SM_CXSMICON);
+	UINT command;
+	do
+	{
+		command = ui::ShowTrayPopup(main_window, icon, TrayMenuItems(), point);
+	}
+	while (command == ID_TRAY_LOOKS && ShowFavoriteLooks(point, icon));
 	if (command == ID_OPEN)
 		ShowEditor();
 	else if (command == ID_SCREENSHOT)

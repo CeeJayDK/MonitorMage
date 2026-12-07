@@ -368,6 +368,19 @@ static int RunTrayStartupTest(const StartupOptions& options, std::chrono::steady
 		result = 1;
 	const auto original = CurrentPreset(preset_role::Look).current;
 	const auto original_index = preset_index[preset_role::Look];
+	if (!options.tray_benchmark)
+	{
+		const auto favorite = PresetFolder(preset_role::Look) / L"B.lutpreset";
+		if (AddFavoriteLook({}) || !AddFavoriteLook(favorite) || AddFavoriteLook(favorite) ||
+		    !ApplyFavoriteLook(0) || editor_ready || GetWindow(main_window, GW_CHILD) || contrast_position != -10)
+			result = 12;
+		wchar_t saved_favorite[MAX_PATH] {};
+		GetPrivateProfileStringW(L"Favorites", L"Look1", L"", saved_favorite, MAX_PATH, SettingsFilePath().c_str());
+		if (std::filesystem::path(saved_favorite) != std::filesystem::path(L"presets/looks/B.lutpreset") ||
+		    !SelectPreset(preset_role::Look, original_index) || !RemoveFavoriteLook(0) || !favorite_looks.empty() ||
+		    !std::filesystem::is_regular_file(favorite))
+			result = 13;
+	}
 	// A profile change must load its look and update processing state with
 	// no controls. All hardware/session operations are disabled here.
 	profile_configuration.Enabled = true;

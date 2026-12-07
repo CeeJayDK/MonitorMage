@@ -733,31 +733,9 @@ static void RevertPreset()
 static void ChoosePreset()
 {
 	const auto index = SendMessageW(preset_choice, CB_GETCURSEL, 0, 0);
-	if (index >= 0 && static_cast<size_t>(index) < preset_library[SelectedPresetRole()].size())
-	{
-		const int preset_role = SelectedPresetRole();
-		try
-		{
-			if (index > 0)
-				ReadPreset(preset_role, preset_library[preset_role][index].path);
-		}
-		catch (const std::exception& error)
-		{
-			ShowPresetError(error);
-			RefreshPresetChoice();
-			RefreshInterface();
-			return;
-		}
-		FlushPresetAutosave();
-		preset_index[preset_role] = static_cast<size_t>(index);
-		if (selected_effect != effect::HdrGamma)
-			ManualLookOverride();
-		PersistPresetChoices();
-		LoadPresetControls();
-		RefreshPresetChoice();
-		ReconcileLiveCorrections();
-		RefreshInterface();
-	}
+	const int preset_role = SelectedPresetRole();
+	if (index >= 0 && static_cast<size_t>(index) < preset_library[preset_role].size())
+		SelectPreset(preset_role, static_cast<size_t>(index));
 }
 
 static void SavePreset()

@@ -489,7 +489,14 @@ void GlyphRaster(HWND window, HDC dc, RECT rect, Glyph glyph, bool on, bool enab
 			MoveToEx(dc, x + unit(x1), y + unit(y1), nullptr);
 			LineTo(dc, x + unit(x2), y + unit(y2));
 		};
-		if (glyph == Glyph::Camera)
+		if (glyph == Glyph::Looks)
+		{
+			Rectangle(dc, x - r, y - unit(4), x + unit(5) + 1, y + r + 1);
+			line(-4, -7, 8, -7);
+			line(8, -7, 8, 4);
+			line(-5, 4, 2, 0);
+		}
+		else if (glyph == Glyph::Camera)
 		{
 			Rectangle(dc, x - r, y - unit(4), x + r + 1, y + unit(6));
 			Ellipse(dc, x - unit(3), y - unit(2), x + unit(3) + 1, y + unit(4) + 1);
