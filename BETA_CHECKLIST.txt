@@ -1,5 +1,5 @@
 MonitorMage - beta test steps
-Beta 2 - package 0.133.1, application version 0.133.0
+Development build 0.135.0
 
 Try the sections that match how you normally use your computer. You do not
 need a second monitor or an HDR display to help test.
@@ -15,6 +15,11 @@ the look and that your screen goes back to its original colors after Exit.
    back on and use the Effects switch to pause and resume your look.
    Press Ctrl+Shift+Print Screen or choose Take screenshot from the tray
    menu. Open the saved file and check that it includes your look.
+
+   Open Settings, then Screenshots. Check Also save the original for
+   comparison and choose Save. Capture a moving scene with Gentle contrast.
+   The regular picture and -Original.png should show exactly the same
+   action with different contrast. On HDR, check both SDR copies too.
 
 2. TRY BLACK AND WHITE
    Choose Red filter B&W. Open Channel mixer and change Red, Green and Blue.

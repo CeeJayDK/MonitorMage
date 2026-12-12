@@ -1,4 +1,5 @@
 #include "screenshot.h"
+#include "tone_map.h"
 #include "screenshot_sound.h"
 #include "gamut_math.h"
 #include "presets.h"
@@ -154,11 +155,9 @@ std::vector<std::uint8_t> EncodeSdr(const Image& image, double white_nits)
 		{
 			for (auto& value : pixel)
 				value = static_cast<float>(value * 80.0 / white_nits);
-			const float luminance = std::max(0.0f, .2126f * pixel[0] + .7152f * pixel[1] + .0722f * pixel[2]);
-			// Preserve shadows, then gently compress the highlights for SDR sharing.
-			const float mapped = luminance <= .75f ? luminance : .75f + .25f * (1.0f - std::exp(-4.0f * (luminance - .75f)));
+			pixel = tone_map::ToSdr(pixel);
 			for (auto& value : pixel)
-				value = static_cast<float>(color::SrgbEncode(std::clamp(luminance > 0.0f ? value * mapped / luminance : 0.0f, 0.0f, 1.0f)));
+				value = static_cast<float>(color::SrgbEncode(value));
 		}
 		for (size_t c = 0; c < 3; ++c)
 			rgb[i * 3 + c] = static_cast<std::uint8_t>(std::lround(std::clamp(pixel[c], 0.0f, 1.0f) * 255.0f));
@@ -172,11 +171,11 @@ std::vector<std::uint8_t> EncodeSdr(const Image& image, double white_nits)
 	return png;
 }
 
-Result Save(const Image& image, const Request& request)
+static Result SaveVersion(const Image& image, const Request& request, const std::filesystem::path& path)
 {
 	std::filesystem::create_directories(request.folder);
 	Result result;
-	result.file = NewFilename(request.folder);
+	result.file = path;
 	if (image.hdr)
 	{
 		WritePng(result.file, EncodeHdr(image));
@@ -196,6 +195,49 @@ Result Save(const Image& image, const Request& request)
 	}
 	else
 		WritePng(result.file, EncodeSdr(image, request.output.white));
+	return result;
+}
+
+Result Save(const Image& image, const Request& request)
+{
+	return SaveVersion(image, request, NewFilename(request.folder));
+}
+
+Result ProcessAndSave(Image image, const Request& request)
+{
+	const auto path = NewFilename(request.folder);
+	if (!request.save_original)
+		return SaveVersion(Process(std::move(image), request), request, path);
+
+	// Encode before modifying the single captured buffer. At 4K a second
+	// floating-point frame would cost another 95 MiB.
+	Result original;
+	try
+	{
+		original = SaveVersion(image, request, path.parent_path() / (path.stem().wstring() + L"-Original.png"));
+	}
+	catch (const std::exception&)
+	{
+		// Still try to save the edited picture.
+	}
+	Result result;
+	try
+	{
+		result = SaveVersion(Process(std::move(image), request), request, path);
+	}
+	catch (const std::exception&)
+	{
+		if (original.file.empty())
+			throw;
+		original.error = L"Only the original was saved. Check the screenshot folder and free space.";
+		return original;
+	}
+	result.original = original.file;
+	result.original_sdr = original.sdr_file;
+	if (original.file.empty())
+		result.error += L" The original could not be saved.";
+	else if (!original.error.empty())
+		result.error += L" The original's SDR copy could not be saved.";
 	return result;
 }
 
@@ -220,8 +262,7 @@ bool Worker::Start(Request request, HWND notification_window, UINT message)
 			{
 				auto image = Capture(request.output.name, request.output.hdr);
 				if (request.capture_sound) PlayCaptureSound();
-				image = Process(std::move(image), request);
-				_result = Save(image, request);
+				_result = ProcessAndSave(std::move(image), request);
 			}
 			catch (const std::exception& error)
 			{

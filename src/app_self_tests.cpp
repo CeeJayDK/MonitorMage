@@ -99,10 +99,12 @@ bool PreparePresetUiTest()
 int RunPresetUiTest()
 {
 	// Editing presets must not reset independently saved screenshot preferences.
-	if (!WritePrivateProfileStringW(L"Screenshots", L"CaptureSound", L"0", test_settings_path.c_str()) ||
+	if (!WritePrivateProfileStringW(L"Screenshots", L"Original", L"1", test_settings_path.c_str()) ||
+	    !WritePrivateProfileStringW(L"Screenshots", L"CaptureSound", L"0", test_settings_path.c_str()) ||
 		!WritePrivateProfileStringW(L"Screenshots", L"Folder", L"D:\\Pictures\\Shots", test_settings_path.c_str()) ||
 		!PersistPresetChoices() ||
-		GetPrivateProfileIntW(L"Screenshots", L"CaptureSound", 1, test_settings_path.c_str()) != 0)
+		GetPrivateProfileIntW(L"Screenshots", L"CaptureSound", 1, test_settings_path.c_str()) != 0 ||
+	    GetPrivateProfileIntW(L"Screenshots", L"Original", 0, test_settings_path.c_str()) != 1)
 		return 70;
 	wchar_t screenshot_folder[128] {};
 	GetPrivateProfileStringW(L"Screenshots", L"Folder", L"", screenshot_folder, 128, test_settings_path.c_str());
@@ -293,6 +295,36 @@ int RunPresetUiTest()
 		        preset_library[preset_role::Correction].size() ||
 		    CurrentPreset(preset_role::Correction).current != before_folder_import)
 			return 168;
+
+		// Isolate one display and mode without changing the shared correction.
+		Source hdr, sdr, second, clone;
+		hdr.identity = L"PanelA:1:1";
+		hdr.hdr = true;
+		sdr.identity = L"PanelA:0:0";
+		second.identity = L"PanelB:1:1";
+		second.hdr = true;
+		clone.identity = sdr.identity + L"\n" + second.identity;
+		SyncDisplayPreset(hdr);
+		command(ID_DISPLAY_PRESET);
+		const auto alternate = PresetFolder(preset_role::Correction) / L"Added from folder.lutpreset";
+		if (!SelectPreset(preset_role::Correction, FindPreset(preset_role::Correction, alternate)) || hdr_fix_enabled)
+			return 301;
+		preset_library = {};
+		preset_index = {};
+		InitializePresets();
+		for (const auto& other : { sdr, second, clone })
+		{
+			SyncDisplayPreset(hdr);
+			if (CurrentPreset(preset_role::Correction).path != alternate || hdr_fix_enabled)
+				return 302;
+			SyncDisplayPreset(other);
+			if (CurrentPreset(preset_role::Correction).current != before_folder_import || !hdr_fix_enabled)
+				return 303;
+		}
+		SyncDisplayPreset(hdr);
+		command(ID_DISPLAY_PRESET);
+		if (!hdr_fix_enabled || !app_settings::ReadIniSection(test_settings_path, L"DisplayCorrections").empty())
+			return 304;
 		if (live_session.IsActive())
 			return 21;
 		return 0;

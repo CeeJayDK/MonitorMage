@@ -367,17 +367,31 @@ static int RunTrayStartupTest(const StartupOptions& options, std::chrono::steady
 	    preset_library[preset_role::Look].size() != 2)
 		result = 1;
 	const auto original = CurrentPreset(preset_role::Look).current;
-	const auto original_index = preset_index[preset_role::Look];
+	const auto original_path = CurrentPreset(preset_role::Look).path;
 	if (!options.tray_benchmark)
 	{
 		const auto favorite = PresetFolder(preset_role::Look) / L"B.lutpreset";
-		if (AddFavoriteLook({}) || !AddFavoriteLook(favorite) || AddFavoriteLook(favorite) ||
-		    !ApplyFavoriteLook(0) || editor_ready || GetWindow(main_window, GW_CHILD) || contrast_position != -10)
+		const auto first = PresetFolder(preset_role::Look) / L"A.lutpreset";
+		start_minimized = true;
+		if (!AddFavoriteLook(first) || AddFavoriteLook({}) || !AddFavoriteLook(favorite) || AddFavoriteLook(favorite) ||
+		    !ApplyFavoriteLook(1) || editor_ready || GetWindow(main_window, GW_CHILD) || contrast_position != -10)
 			result = 12;
 		wchar_t saved_favorite[MAX_PATH] {};
-		GetPrivateProfileStringW(L"Favorites", L"Look1", L"", saved_favorite, MAX_PATH, SettingsFilePath().c_str());
+		GetPrivateProfileStringW(L"Favorites", L"Look2", L"", saved_favorite, MAX_PATH, SettingsFilePath().c_str());
+		// Reload from the temporary INI as a minimized launch, with no editor or cached drafts.
+		preset_library = {};
+		preset_index = {};
+		favorite_looks.clear();
+		start_minimized = false;
+		InitializePresets();
+		if (!start_minimized || favorite_looks.size() != 2 || contrast_position != -10 ||
+		    !ApplyFavoriteLook(0) || contrast_position != 10 ||
+		    !ApplyFavoriteLook(1) || contrast_position != -10 ||
+		    !ApplyFavoriteLook(0) || contrast_position != 10 || editor_ready || GetWindow(main_window, GW_CHILD))
+			result = 14;
+		start_minimized = false;
 		if (std::filesystem::path(saved_favorite) != std::filesystem::path(L"presets/looks/B.lutpreset") ||
-		    !SelectPreset(preset_role::Look, original_index) || !RemoveFavoriteLook(0) || !favorite_looks.empty() ||
+		    !RemoveFavoriteLook(1) || !RemoveFavoriteLook(0) || !favorite_looks.empty() ||
 		    !std::filesystem::is_regular_file(favorite))
 			result = 13;
 	}
@@ -395,7 +409,7 @@ static int RunTrayStartupTest(const StartupOptions& options, std::chrono::steady
 		result = 3;
 	ToggleBypass();
 	OnForegroundProgramChanged(L"C:\\Tests\\Desktop.exe");
-	if (application_context_active || preset_index[preset_role::Look] != original_index ||
+	if (application_context_active || CurrentPreset(preset_role::Look).path != original_path ||
 	    CurrentPreset(preset_role::Look).current != original || contrast_position != original.Contrast)
 		result = 4;
 	ToggleCorrections();

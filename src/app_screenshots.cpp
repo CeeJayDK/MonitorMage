@@ -10,11 +10,11 @@ namespace
 constexpr int SCREENSHOT_HOTKEY = 1030;
 constexpr UINT MESSAGE_SCREENSHOT_DONE = WM_APP + 61;
 constexpr int ID_FOLDER = 1000, ID_CORRECTIONS = 1001, ID_SDR_COPY = 1002, ID_KEY = 1003,
-	          ID_FOLDER_OPEN = 1004, ID_NOTICE = 1005, ID_CAPTURE_SOUND = 1006;
+	          ID_FOLDER_OPEN = 1004, ID_NOTICE = 1005, ID_CAPTURE_SOUND = 1006, ID_ORIGINAL = 1007;
 constexpr WORD DEFAULT_SHORTCUT = MAKEWORD(VK_SNAPSHOT, HOTKEYF_CONTROL | HOTKEYF_SHIFT);
 struct Options
 {
-	bool corrections = false, sdr_copy = true, capture_sound = true;
+	bool corrections = false, save_original = false, sdr_copy = true, capture_sound = true;
 	WORD shortcut = DEFAULT_SHORTCUT;
 	std::filesystem::path folder;
 };
@@ -76,6 +76,7 @@ void SaveOptions()
 	};
 	write(L"Folder", options.folder.wstring());
 	write(L"Corrections", options.corrections ? L"1" : L"0");
+	write(L"Original", options.save_original ? L"1" : L"0");
 	write(L"SdrCopy", options.sdr_copy ? L"1" : L"0");
 	write(L"CaptureSound", options.capture_sound ? L"1" : L"0");
 	write(L"Shortcut", std::to_wstring(options.shortcut));
@@ -94,17 +95,18 @@ void LayoutDialog(HWND window)
 	place(ID_CORRECTIONS, 20, 124, 420, 26);
 	place(ID_SDR_COPY, 20, 158, 420, 26);
 	place(ID_CAPTURE_SOUND, 20, 192, 420, 26);
-	place(11, 20, 238, 130, 26);
-	place(ID_KEY, 160, 236, 280, 28);
-	place(ID_NOTICE, 20, 278, 420, 50);
-	place(IDOK, 244, 342, 92, 30);
-	place(IDCANCEL, 348, 342, 92, 30);
+	place(ID_ORIGINAL, 20, 226, 420, 26);
+	place(11, 20, 272, 130, 26);
+	place(ID_KEY, 160, 270, 280, 28);
+	place(ID_NOTICE, 20, 312, 420, 50);
+	place(IDOK, 244, 376, 92, 30);
+	place(IDCANCEL, 348, 376, 92, 30);
 	auto previous = reinterpret_cast<HFONT>(RemovePropW(window, L"ScreenshotFont"));
 	if (previous)
 		DeleteObject(previous);
 	const auto font = ui::CreateUiFont(GetDpiForWindow(window));
 	SetPropW(window, L"ScreenshotFont", font);
-	for (int id : { 10, 11, ID_FOLDER, ID_FOLDER_OPEN, ID_CORRECTIONS, ID_SDR_COPY, ID_CAPTURE_SOUND, ID_KEY, ID_NOTICE, IDOK, IDCANCEL })
+	for (int id : { 10, 11, ID_FOLDER, ID_FOLDER_OPEN, ID_CORRECTIONS, ID_SDR_COPY, ID_CAPTURE_SOUND, ID_ORIGINAL, ID_KEY, ID_NOTICE, IDOK, IDCANCEL })
 		SendDlgItemMessageW(window, id, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
 	ui::ApplyWindowFrameTheme(window);
 }
@@ -126,7 +128,7 @@ INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM w_param, LPARAM)
 		LRESULT ignored = 0;
 		ui::HandleThemeMessage(window, WM_CREATE, 0, 0, ignored);
 		SetWindowTextW(window, L"Screenshots");
-		ui::FixedWindowSize(window, 460, 392);
+		ui::FixedWindowSize(window, 460, 426);
 		const auto child = [&](const wchar_t* cls, const wchar_t* text, DWORD style, int id)
 		{
 			auto control = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 1, 1, window,
@@ -140,6 +142,7 @@ INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM w_param, LPARAM)
 		child(L"BUTTON", L"Include HDR gamma and Night light", WS_TABSTOP | BS_AUTOCHECKBOX, ID_CORRECTIONS);
 		child(L"BUTTON", L"Also save an SDR copy of HDR screenshots", WS_TABSTOP | BS_AUTOCHECKBOX, ID_SDR_COPY);
 		child(L"BUTTON", L"Play capture sound", WS_TABSTOP | BS_AUTOCHECKBOX, ID_CAPTURE_SOUND);
+		child(L"BUTTON", L"Also save the original for comparison", WS_TABSTOP | BS_AUTOCHECKBOX, ID_ORIGINAL);
 		child(L"STATIC", L"Shortcut", SS_CENTERIMAGE, 11);
 		child(HOTKEY_CLASSW, L"", WS_TABSTOP, ID_KEY);
 		child(L"STATIC", shortcut_notice.empty() ? L"Captures the display selected in the editor." :
@@ -149,14 +152,16 @@ INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM w_param, LPARAM)
 		SendDlgItemMessageW(window, ID_CORRECTIONS, BM_SETCHECK, options.corrections ? BST_CHECKED : BST_UNCHECKED, 0);
 		SendDlgItemMessageW(window, ID_SDR_COPY, BM_SETCHECK, options.sdr_copy ? BST_CHECKED : BST_UNCHECKED, 0);
 		SendDlgItemMessageW(window, ID_CAPTURE_SOUND, BM_SETCHECK, options.capture_sound ? BST_CHECKED : BST_UNCHECKED, 0);
+		SendDlgItemMessageW(window, ID_ORIGINAL, BM_SETCHECK, options.save_original ? BST_CHECKED : BST_UNCHECKED, 0);
 		SendDlgItemMessageW(window, ID_KEY, HKM_SETHOTKEY, options.shortcut, 0);
 		SendDlgItemMessageW(window, ID_KEY, HKM_SETRULES, HKCOMB_NONE, HOTKEYF_CONTROL);
 		ui::SetHelpText(GetDlgItem(window, ID_FOLDER), L"Screenshot folder");
 		ui::SetHelpText(GetDlgItem(window, ID_CORRECTIONS), L"Include monitor corrections");
 		ui::SetHelpText(GetDlgItem(window, ID_SDR_COPY), L"Save a sharing copy");
 		ui::SetHelpText(GetDlgItem(window, ID_CAPTURE_SOUND), L"Shutter sound");
+		ui::SetHelpText(GetDlgItem(window, ID_ORIGINAL), L"Same frame, before editing");
 		ui::SetHelpText(GetDlgItem(window, ID_KEY), L"Screenshot shortcut");
-		RECT rect { 0, 0, ui::ScaleForDpi(window, 460), ui::ScaleForDpi(window, 392) };
+		RECT rect { 0, 0, ui::ScaleForDpi(window, 460), ui::ScaleForDpi(window, 426) };
 		ui::AdjustThemedWindowRect(rect, GetDpiForWindow(window));
 		RECT owner {};
 		GetWindowRect(main_window, &owner);
@@ -208,6 +213,7 @@ INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM w_param, LPARAM)
 				}
 				options.folder = folder;
 				options.corrections = SendDlgItemMessageW(window, ID_CORRECTIONS, BM_GETCHECK, 0, 0) == BST_CHECKED;
+				options.save_original = SendDlgItemMessageW(window, ID_ORIGINAL, BM_GETCHECK, 0, 0) == BST_CHECKED;
 				options.sdr_copy = SendDlgItemMessageW(window, ID_SDR_COPY, BM_GETCHECK, 0, 0) == BST_CHECKED;
 				options.capture_sound = SendDlgItemMessageW(window, ID_CAPTURE_SOUND, BM_GETCHECK, 0, 0) == BST_CHECKED;
 				try
@@ -247,6 +253,7 @@ void InitializeScreenshots()
 	const auto file = SettingsFilePath();
 	options.folder = std::filesystem::path(file).parent_path() / L"Screenshots";
 	options.corrections = GetPrivateProfileIntW(L"Screenshots", L"Corrections", 0, file.c_str()) != 0;
+	options.save_original = GetPrivateProfileIntW(L"Screenshots", L"Original", 0, file.c_str()) != 0;
 	options.sdr_copy = GetPrivateProfileIntW(L"Screenshots", L"SdrCopy", 1, file.c_str()) != 0;
 	options.capture_sound = GetPrivateProfileIntW(L"Screenshots", L"CaptureSound", 1, file.c_str()) != 0;
 	wchar_t folder[32768] {};
@@ -286,6 +293,7 @@ void TakeScreenshot()
 		request.capture_sound = options.capture_sound;
 		if (!live_session.IsGamutActive()) request.settings.GamutExpansion = 0;
 		request.folder = options.folder;
+		request.save_original = options.save_original;
 		request.sdr_copy = options.sdr_copy;
 		const bool powered = corrections_requested && !power_suspended && !hdr_pending &&
 		                     profile_action != applications::Action::Disable;
@@ -330,7 +338,7 @@ bool HandleScreenshotMessage(UINT message, WPARAM w_param)
 	if (!result.error.empty())
 		Notify(result.file.empty() ? L"Screenshot not saved" : L"Screenshot saved with a warning", result.error, true);
 	else
-		Notify(result.sdr_file.empty() ? L"Screenshot saved" : L"HDR and SDR screenshots saved", result.file.wstring());
+		Notify(!result.original.empty() ? L"Screenshot and original saved" : result.sdr_file.empty() ? L"Screenshot saved" : L"HDR and SDR screenshots saved", result.file.wstring());
 	return true;
 }
 

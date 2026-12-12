@@ -293,6 +293,7 @@ void CreateEditorIfNeeded()
 	shortcut_button = CreateChildControl(L"BUTTON", L"Set shortcut", WS_TABSTOP | BS_PUSHBUTTON, ID_SET_SHORTCUT);
 	hdr_fix_control = CreateChildControl(L"BUTTON", L"Also apply when Windows HDR is off (SDR)",
 	                                     WS_TABSTOP | BS_AUTOCHECKBOX, ID_HDR_FIX);
+	display_preset_control = CreateChildControl(L"BUTTON", L"", WS_TABSTOP | BS_AUTOCHECKBOX, ID_DISPLAY_PRESET);
 	settings_button =
 		CreateChildControl(L"BUTTON", ui::wording::LABEL_SETTINGS, WS_TABSTOP | BS_PUSHBUTTON, ID_SETTINGS_PAGE);
 	version_label = CreateChildControl(L"STATIC", L"MonitorMage " MONITORMAGE_VERSION_W, 0, 0);
@@ -377,6 +378,7 @@ void CreateEditorIfNeeded()
 			                                           { gamma_choice, L"Gamma 2.2" },
 			                                           { gamma_other, L"Gamma 2.4" },
 			                                           { hdr_fix_control, L"Also apply in SDR" },
+			                                           { display_preset_control, L"Remember correction preset" },
 			                                           { curve_channel, L"Choose curve channel" },
 			                                           { import_button, L"Import 1D LUT" },
 			                                           { export_1d_button, L"Export effects as 1D LUT" } };
@@ -800,7 +802,10 @@ static void ChangeDisplaySource()
 {
 	const auto source_index = SelectedSourceIndex();
 	if (source_index >= 0 && static_cast<size_t>(source_index) < display_sources.size())
+	{
 		display_preference = display_sources[source_index];
+		SyncDisplayPreset(display_preference);
+	}
 	if (live_session.IsActive() && display_preference.identity != live_output.identity)
 	{
 		const int stopped = DisableLiveCorrections(true);
@@ -1044,6 +1049,10 @@ static void OnCommand(HWND hwnd, WPARAM w_param, LPARAM l_param)
 		case ID_BYPASS:
 			if (notification == BN_CLICKED)
 				ToggleBypass();
+			break;
+		case ID_DISPLAY_PRESET:
+			if (notification == BN_CLICKED)
+				ToggleDisplayPreset();
 			break;
 		case ID_HDR_FIX:
 			if (notification == BN_CLICKED)

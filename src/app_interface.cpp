@@ -19,7 +19,7 @@ std::vector<HWND> TabStopControls()
 	{
 		order.insert(order.end(), { selected_effect_toggle, reset_button });
 		order.insert(order.end(), { contrast_slider, pivot_slider, white_slider,
-		                            gamma_position == 0 ? gamma_choice : gamma_other, hdr_fix_control });
+		                            gamma_position == 0 ? gamma_choice : gamma_other, hdr_fix_control, display_preset_control });
 		order.insert(order.end(), adjustment_sliders.begin(), adjustment_sliders.end());
 		order.insert(order.end(), { curve_channel, import_button, export_1d_button, clamp_mode, clamp_import });
 		if (selected_effect == effect::ColorFilters)
@@ -135,6 +135,7 @@ static void LayoutEffectControls()
 	PlaceControl(gamma_choice, 331, first + 24, gamma_width, 22);
 	PlaceControl(gamma_other, 331 + gamma_width + 12, first + 24, width(gamma_other, 56, 100), 22);
 	PlaceControl(hdr_fix_control, 198, first + 48, 550, 22);
+	PlaceControl(display_preset_control, 198, first + 72, 550, 22);
 	PlaceControl(curve_channel, 198, first, width(curve_channel, 84, 200), 180);
 	const int import_width = width(import_button);
 	PlaceControl(import_button, 198, first, import_width, 28);
@@ -175,7 +176,7 @@ static void LayoutEffectControls()
 	const int rows = selected_effect == effect::NightLight     ? 6
 	                 : selected_effect == effect::ColorBalance ? 5
 	                 : selected_effect == effect::Levels       ? 4
-	                 : selected_effect == effect::HdrGamma     ? 3
+	                 : selected_effect == effect::HdrGamma     ? 4
 	                                                           : 2;
 	const int bottom = first + (rows - 1) * 24 + 22;
 	const int graph_top = std::max(262, bottom + 8);
@@ -625,7 +626,7 @@ static void ShowContrastAndHdrControls()
 	for (HWND control : { amount_label, amount_value, contrast_slider, pivot_label, pivot_value, pivot_slider })
 		SetControlVisible(control, selected_effect == effect::ContrastCurves && !settings_page);
 	for (HWND control :
-	     { white_label, white_value, white_slider, gamma_label, gamma_choice, gamma_other, hdr_fix_control })
+	     { white_label, white_value, white_slider, gamma_label, gamma_choice, gamma_other, hdr_fix_control, display_preset_control })
 		SetControlVisible(control, selected_effect == effect::HdrGamma && !settings_page);
 }
 
@@ -711,6 +712,8 @@ void RefreshInterface(bool force_tray_icon)
 	RefreshWindowIcons(applying);
 	ShowStatusText(status_text);
 	ShowContrastAndHdrControls();
+	if (selected_effect == effect::HdrGamma && !settings_page)
+		RefreshDisplayPresetControl();
 	RefreshToolbarButtons(source_index, valid, profile_active);
 	RefreshDisplayControls(source_index, valid);
 	UpdateTray(force_tray_icon);
@@ -746,7 +749,7 @@ void LayoutEditorControls()
 	     { effect_list,       effect_title,       effect_description, amount_label,         pivot_label,
 	       white_label,       gamma_label,        gamma_choice,       gamma_other,          status_label,
 	       monitor_mode,      monitor_profile,    reset_button,       export_button,        corrections_heading,
-	       source_choice,     test_note,          bypass_button,      hdr_fix_control,      shortcut_control,
+	       source_choice,     test_note,          bypass_button,      hdr_fix_control, display_preset_control, shortcut_control,
 	       shortcut_button,   shortcut_label,     preset_label,       preset_choice,        save_preset_button,
 	       save_as_button,    open_preset_button, autosave_control,   revert_preset_button, profiles_button,
 	       active_look_label, order_hint })

@@ -33,6 +33,115 @@ static std::filesystem::path PortablePresetPath(const std::filesystem::path& pat
 	return !relative.empty() && !relative.is_absolute() && *relative.begin() != L".." ? relative : path;
 }
 
+namespace
+{
+std::map<std::wstring, std::filesystem::path> display_presets;
+std::wstring display_key;
+size_t shared_correction = 0;
+
+void ReadDisplayPresets(const std::wstring& file)
+{
+	display_presets.clear();
+	display_key.clear();
+	shared_correction = preset_index[preset_role::Correction];
+	if (render_only && !preset_ui_test)
+		return;
+	std::wistringstream lines(app_settings::ReadIniSection(file, L"DisplayCorrections"));
+	std::wstring line;
+	const auto folder = std::filesystem::path(file).parent_path();
+	while (std::getline(lines, line))
+	{
+		if (!line.empty() && line.back() == L'\r')
+			line.pop_back();
+		if (line.size() <= 21 || line[20] != L'=' ||
+		    (line.substr(0, 4) != L"HDR-" && line.substr(0, 4) != L"SDR-") ||
+		    line.substr(4, 16).find_first_not_of(L"0123456789abcdef") != std::wstring::npos)
+			continue;
+		display_presets[line.substr(0, 20)] = (folder / line.substr(21)).lexically_normal();
+	}
+}
+
+bool HasDisplayPreset()
+{
+	return display_presets.count(display_key) != 0;
+}
+}
+
+void SyncDisplayPreset(const live::Output& output)
+{
+	// A clone group shares one ramp. Never choose one panel's calibration for both.
+	const auto keys = night::DisplayKeys(output.identity);
+	const std::wstring key = keys.size() == 1 ? (output.hdr ? L"HDR-" : L"SDR-") + *keys.begin() : L"";
+	if (display_key == key)
+		return;
+	const bool was_bound = HasDisplayPreset();
+	if (!was_bound)
+		shared_correction = preset_index[preset_role::Correction];
+	display_key = key;
+	if (!was_bound && !HasDisplayPreset())
+		return;
+	FlushPresetAutosave();
+	size_t next = shared_correction;
+	if (HasDisplayPreset())
+	{
+		try
+		{
+			next = ReadPreset(preset_role::Correction, display_presets.at(key));
+		}
+		catch (const std::exception& error)
+		{
+			next = 0;
+			ShowPresetError(error);
+		}
+	}
+	preset_index[preset_role::Correction] = next;
+	LoadPresetControls();
+	RefreshPresetChoice();
+}
+
+void RefreshDisplayPresetControl()
+{
+	const bool bound = HasDisplayPreset();
+	const bool saved = !CurrentPreset(preset_role::Correction).path.empty();
+	SetTextIfChanged(display_preset_control, display_key.empty() ? L"Select a single display to remember a preset" :
+	                 !bound && !saved ? L"Save a correction preset to remember it here" :
+	                 display_key.front() == L'H' ? L"Remember preset for this display in HDR" :
+	                                               L"Remember preset for this display in SDR");
+	SetControlEnabled(display_preset_control, !display_key.empty() && (saved || bound));
+	const auto state = bound ? BST_CHECKED : BST_UNCHECKED;
+	if (SendMessageW(display_preset_control, BM_GETCHECK, 0, 0) != state)
+		SendMessageW(display_preset_control, BM_SETCHECK, state, 0);
+}
+
+void ToggleDisplayPreset()
+{
+	const auto path = CurrentPreset(preset_role::Correction).path;
+	const bool bound = HasDisplayPreset();
+	if (display_key.empty() || (!bound && path.empty()))
+		return;
+	const auto previous = display_presets;
+	const auto index = preset_index[preset_role::Correction];
+	FlushPresetAutosave();
+	if (bound)
+	{
+		display_presets.erase(display_key);
+		preset_index[preset_role::Correction] = shared_correction;
+	}
+	else
+	{
+		shared_correction = index;
+		display_presets[display_key] = path;
+	}
+	if (!PersistPresetChoices())
+	{
+		display_presets = previous;
+		preset_index[preset_role::Correction] = index;
+	}
+	LoadPresetControls();
+	ReconcileLiveCorrections();
+	RefreshInterface();
+}
+
 bool PersistPresetChoices()
 {
 	if (render_only && !preset_ui_test)
@@ -44,10 +153,17 @@ bool PersistPresetChoices()
 	{
 		auto stored = preset_role == preset_role::Look ? preset_library[preset_role::Look][regular_look_index].path
 		                                               : CurrentPreset(preset_role).path;
+		if (preset_role == preset_role::Correction && HasDisplayPreset())
+			stored = preset_library[preset_role::Correction][shared_correction].path;
 		const auto value = PortablePresetPath(stored, folder).wstring();
 		text += (preset_role == preset_role::Look ? L"Look=" : L"Correction=") + value + L"\r\n";
 	}
+	if (HasDisplayPreset() && !CurrentPreset(preset_role::Correction).path.empty())
+		display_presets[display_key] = CurrentPreset(preset_role::Correction).path;
 	text += autosave_enabled ? L"Autosave=1\r\n" : L"Autosave=0\r\n";
+	text += L"\r\n[DisplayCorrections]\r\n";
+	for (const auto& [key, file] : display_presets)
+		text += key + L"=" + PortablePresetPath(file, folder).wstring() + L"\r\n";
 	text += L"\r\n[Favorites]\r\n";
 	for (size_t i = 0; i < favorite_looks.size(); ++i)
 		text += L"Look" + std::to_wstring(i + 1) + L"=" + PortablePresetPath(favorite_looks[i], folder).wstring() + L"\r\n";
@@ -316,6 +432,7 @@ void InitializePresets()
 			ShowPresetError(error);
 		}
 	}
+	ReadDisplayPresets(SettingsFilePath());
 	favorite_looks.clear();
 	if (!render_only || preset_ui_test)
 	{

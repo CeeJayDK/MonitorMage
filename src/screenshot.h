@@ -14,6 +14,7 @@ struct Request
 	live::Settings settings;
 	matrix_color::Matrix matrix = matrix_color::IdentityMatrix();
 	std::filesystem::path folder;
+	bool save_original = false;
 	bool sdr_copy = true;
 	bool capture_sound = true;
 };
@@ -30,12 +31,13 @@ struct Image
 
 struct Result
 {
-	std::filesystem::path file, sdr_file;
+	std::filesystem::path file, sdr_file, original, original_sdr;
 	std::wstring error;
 };
 
 Image Capture(const std::wstring& display_name, bool expect_hdr = false);
 Image Process(Image image, const Request& request);
+Result ProcessAndSave(Image image, const Request& request);
 Result Save(const Image& image, const Request& request);
 float HalfToFloat(std::uint16_t value);
 std::array<float, 3> Linear709To2020(const std::array<float, 3>& rgb);

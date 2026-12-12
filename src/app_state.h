@@ -72,7 +72,7 @@ constexpr int ID_SETTINGS_PAGE = 125, ID_FONT_CHOICE = 126, ID_CURVE_CHANNEL = 1
 constexpr int ID_TOGGLE_WINDOWS_HDR = 130;
 constexpr int ID_MONITOR_STATUS = 131;
 constexpr int ID_OUTPUT_INFO = 139;
-constexpr int ID_CLAMP_MODE = 173, ID_CLAMP_IMPORT = 174;
+constexpr int ID_CLAMP_MODE = 173, ID_CLAMP_IMPORT = 174, ID_DISPLAY_PRESET = 175;
 constexpr int ID_COLOR_FILTER_CHOICE = 142, ID_COLOR_FILTER_SETTINGS = 143;
 constexpr UINT_PTR TIMER_COLOR_FILTER = 907;
 constexpr UINT_PTR TIMER_NIGHT = 908;
@@ -122,7 +122,7 @@ inline HWND effect_title, effect_description, amount_label, pivot_label, white_l
 	reset_button, export_button, corrections_heading;
 inline HWND source_choice, test_note;
 inline HWND monitor_mode, monitor_profile, website_link;
-inline HWND bypass_button, hdr_fix_control;
+inline HWND bypass_button, hdr_fix_control, display_preset_control;
 inline HWND shortcut_control, shortcut_button, shortcut_label;
 inline HWND preset_label, preset_choice, save_preset_button, save_as_button, open_preset_button, autosave_control;
 inline HWND revert_preset_button;
@@ -309,6 +309,9 @@ bool ApplyFavoriteLook(size_t index);
 void DiscoverPresets(int preset_role);
 void LoadPresetControls();
 void InitializePresets();
+void SyncDisplayPreset(const live::Output& output);
+void ToggleDisplayPreset();
+void RefreshDisplayPresetControl();
 void RefreshPresetChoice();
 bool SaveExistingPreset(int preset_role);
 void SavePresetAsPath(int preset_role, const std::filesystem::path& path, bool replace);

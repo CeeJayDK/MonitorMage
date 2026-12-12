@@ -1,5 +1,9 @@
 MonitorMage - Read me
-Development build 0.134.0 - favorite looks in the tray
+Development build 0.135.0 - favorite looks and matching screenshots
+
+To compare two pictures of the same moment, open Settings, then Screenshots.
+Check Also save the original for comparison and choose Save. See SCREENSHOTS.txt
+for tips on comparing the files.
 
 MonitorMage changes the colors and brightness of your screen. It stays near
 the Windows clock so you can leave your chosen look on while using other apps.

@@ -85,6 +85,8 @@ void RefreshSources()
 		SendMessageW(source_choice, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(display_sources[i].label.c_str()));
 	}
 	SelectSource(static_cast<int>(select));
+	if (select >= 0)
+		SyncDisplayPreset(display_sources[select]);
 	if (display_preference.identity.empty() && select >= 0) display_preference = display_sources[select];
 	hdr_state = select < 0 ? hdr::State {} : hdr::ReadHdrState(display_sources[select].name);
 }
@@ -385,6 +387,8 @@ void ApplyLiveCorrections()
 			EnableLiveCorrections();
 			return;
 		}
+		if (live_output.hdr != at->hdr)
+			SyncDisplayPreset(*at);
 		live_output = *at;
 		live_session.Update(live_output, CurrentSettings(), recovering_display || display_waiting, force_profile_refresh);
 		live_error = false;
@@ -460,6 +464,7 @@ void EnableLiveCorrections()
 		if (active_test && WaitForSingleObject(active_test, 0) == WAIT_TIMEOUT)
 			throw std::runtime_error("Close the timed diagnostic before enabling live correction");
 		live_output = display_sources[source_index];
+		SyncDisplayPreset(live_output);
 		static live::ProcessingState pending;
 		const auto settings = CurrentSettings();
 		if (!mode_reset_pending && !pending.IsProcessing(true, live_output, settings))

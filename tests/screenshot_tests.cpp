@@ -1,4 +1,6 @@
 #include "screenshot.h"
+#include "tone_map.h"
+#include <fstream>
 #include "third_party/fpng/fpng.h"
 #include <wincodec.h>
 #include <wrl/client.h>
@@ -11,6 +13,46 @@ void Check(bool condition, const char* text)
 {
 	if (!condition)
 		throw std::runtime_error(text);
+}
+
+std::vector<std::uint8_t> ReadFileBytes(const std::filesystem::path& path)
+{
+	std::ifstream stream(path, std::ios::binary);
+	Check(stream.good(), "Missing screenshot");
+	return { std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>() };
+}
+
+void CheckPair(const screenshot::Image& image)
+{
+	screenshot::Request request;
+	request.settings.HdrFix = false;
+	request.settings.Contrast = .2;
+	request.output.white = 200;
+	request.save_original = true;
+	request.folder = std::filesystem::temp_directory_path() /
+	                 (L"MonitorMagePair-" + std::to_wstring(GetCurrentProcessId()) + (image.hdr ? L"HDR" : L"SDR"));
+	Check(std::filesystem::create_directory(request.folder), "Test folder already exists");
+	const auto pair = screenshot::ProcessAndSave(image, request);
+	Check(pair.error.empty() && pair.original.stem() == pair.file.stem().wstring() + L"-Original", "Pair naming");
+	const auto edited = screenshot::Process(image, request);
+	const auto before = ReadFileBytes(pair.original);
+	const auto after = ReadFileBytes(pair.file);
+	Check(before != after, "Missing adjustment");
+	if (image.hdr)
+	{
+		Check(before == screenshot::EncodeHdr(image) && after == screenshot::EncodeHdr(edited), "HDR pair");
+		Check(ReadFileBytes(pair.original_sdr) == screenshot::EncodeSdr(image, 200) &&
+		      ReadFileBytes(pair.sdr_file) == screenshot::EncodeSdr(edited, 200), "SDR pair");
+	}
+	else
+	{
+		Check(before == screenshot::EncodeSdr(image, 200) && after == screenshot::EncodeSdr(edited, 200), "SDR pair");
+		Check(pair.original_sdr.empty() && pair.sdr_file.empty(), "Unexpected copies");
+	}
+	for (const auto& file : { pair.original, pair.file, pair.original_sdr, pair.sdr_file })
+		if (!file.empty())
+			std::filesystem::remove(file);
+	std::filesystem::remove(request.folder);
 }
 
 void Near(double actual, double expected, double tolerance = 0.0001)
@@ -119,6 +161,22 @@ int main(int argc, char** argv)
 			return 0;
 		}
 		Check(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)), "COM initialization failed");
+		const tone_map::Rgb patch { -.2f, .5f, 1.4f };
+		const auto mapped = tone_map::ToSdr(patch);
+		const auto luma = [](tone_map::Rgb p) { return .2126 * p[0] + .7152 * p[1] + .0722 * p[2]; };
+		Near(luma(mapped), luma(patch));
+		Near((mapped[1] - mapped[0]) / (mapped[2] - mapped[0]), .7 / 1.6);
+		Check(mapped[0] >= 0 && mapped[2] <= 1, "Gamut overflow");
+		float previous = 0;
+		for (int i = 0; i <= 1250; ++i)
+		{
+			const float v = i * .1f;
+			const auto gray_patch = tone_map::ToSdr({ v, v, v });
+			Near(gray_patch[0], gray_patch[1]);
+			Near(gray_patch[2], gray_patch[1]);
+			Check(gray_patch[0] >= previous && gray_patch[0] <= 1, "Gray ramp");
+			previous = gray_patch[0];
+		}
 		Near(screenshot::HalfToFloat(0x3c00), 1.0);
 		Near(screenshot::HalfToFloat(0xc000), -2.0);
 		Near(screenshot::HalfToFloat(1), std::ldexp(1.0, -24), 1e-12);
@@ -141,6 +199,7 @@ int main(int argc, char** argv)
 		const double gray = .2 * .2126 + .5 * .7152 + .9 * .0722;
 		for (float value : processed.pixels[0])
 			Near(value, color::ApplyContrast(gray, .2, .5));
+		CheckPair(image);
 		const auto sdr = screenshot::EncodeSdr(image, 200.0);
 		std::vector<std::uint8_t> decoded;
 		std::uint32_t width = 0, height = 0, channels = 0;
@@ -165,6 +224,7 @@ int main(int argc, char** argv)
 		Near(bypassed.pixels[5][0], image.pixels[5][0], .002);
 		request.settings.Bypass = false;
 		request.settings.GamutExpansion = 0;
+		CheckPair(image);
 		const auto hdr = screenshot::EncodeHdr(image);
 		CheckPngChunks(hdr);
 		const auto hdr_pixels = Decode16(hdr, image.width, image.height);

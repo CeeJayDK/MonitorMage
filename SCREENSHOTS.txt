@@ -10,6 +10,19 @@ Save a picture with your look included
 5. A shutter sound confirms capture. A notification tells you when saving finishes.
    Look in the screenshot folder for the saved picture.
 
+Compare the same moment before and after editing
+
+1. Open Settings, then Screenshots.
+2. Check Also save the original for comparison and choose Save.
+3. Take one screenshot. Compare the regular file with the one ending in
+   -Original.png. They show exactly the same moment, even in a moving game.
+   With HDR sharing copies on, compare -SDR.png and -Original-SDR.png.
+
+The original is the picture Windows supplied. It skips MonitorMage's curves,
+gamut expansion and optional corrections. Saturation, Channel mixer and
+Windows filters may already be visible in both files. Try Gentle contrast
+for a clear comparison.
+
 Play capture sound is on by default. Uncheck it in Settings, then Screenshots,
 to capture silently. The sound uses Windows audio and does not confirm that
 the file has finished saving.
