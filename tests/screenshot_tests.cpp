@@ -164,7 +164,7 @@ int main(int argc, char** argv)
 		const tone_map::Rgb patch { -.2f, .5f, 1.4f };
 		const auto mapped = tone_map::ToSdr(patch);
 		const auto luma = [](tone_map::Rgb p) { return .2126 * p[0] + .7152 * p[1] + .0722 * p[2]; };
-		Near(luma(mapped), luma(patch));
+		Near(luma(mapped), .8 * luma(patch));
 		Near((mapped[1] - mapped[0]) / (mapped[2] - mapped[0]), .7 / 1.6);
 		Check(mapped[0] >= 0 && mapped[2] <= 1, "Gamut overflow");
 		float previous = 0;
@@ -205,6 +205,23 @@ int main(int argc, char** argv)
 		std::uint32_t width = 0, height = 0, channels = 0;
 		Check(fpng::fpng_decode_memory(sdr.data(), static_cast<std::uint32_t>(sdr.size()), decoded, width, height, channels, 3) == 0, "SDR PNG round trip failed");
 		Check(width == 3 && height == 1 && decoded[0] == 51 && decoded[1] == 128 && decoded[2] == 230, "SDR pixel mismatch");
+		screenshot::Image highlights { 4, 1, true };
+		for (float nits : { 500.f, 700.f, 1000.f, 2000.f })
+		{
+			const float value = nits / 80;
+			highlights.pixels.push_back({ value, value, value });
+		}
+		for (double white : { 80., 160., 203., 300., 480. })
+		{
+			const auto copy = screenshot::EncodeSdr(highlights, white);
+			Check(fpng::fpng_decode_memory(copy.data(), static_cast<std::uint32_t>(copy.size()), decoded,
+			                               width, height, channels, 3) == 0, "SDR highlights failed to decode");
+			for (size_t i = 0; i < 12; i += 3)
+			{
+				Check(decoded[i] == decoded[i + 1] && decoded[i] == decoded[i + 2], "Tinted highlights");
+				Check(i == 0 || decoded[i] > decoded[i - 3], "Highlight detail lost");
+			}
+		}
 		image = { 3, 2, true, { { 1.0f, 1.0f, 1.0f }, { 2.5f, 2.5f, 2.5f }, { 12.5f, 12.5f, 12.5f },
 		                       { .3f, .5f, .9f }, { 0.0f, 0.0f, 0.0f }, { 5.0f, 2.0f, 1.0f } } };
 		request.matrix = matrix_color::IdentityMatrix();

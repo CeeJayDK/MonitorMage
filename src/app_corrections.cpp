@@ -85,8 +85,7 @@ void RefreshSources()
 		SendMessageW(source_choice, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(display_sources[i].label.c_str()));
 	}
 	SelectSource(static_cast<int>(select));
-	if (select >= 0)
-		SyncDisplayPreset(display_sources[select]);
+	SyncDisplayPreset(select >= 0 ? display_sources[select] : Source {});
 	if (display_preference.identity.empty() && select >= 0) display_preference = display_sources[select];
 	hdr_state = select < 0 ? hdr::State {} : hdr::ReadHdrState(display_sources[select].name);
 }

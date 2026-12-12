@@ -87,7 +87,9 @@ bool operator==(const Data& a, const Data& b)
 std::string Encode(const Data& data)
 {
 	Validate(data);
-	const bool gamut = data.GamutEnabled || data.GamutStrength != 0;
+	const auto& split = data.Adjustments;
+	const bool toned = split.SplitEnabled || split.ShadowWarmth || split.HighlightWarmth;
+	const bool gamut = toned || data.GamutEnabled || data.GamutStrength != 0;
 	const bool mixer = gamut || data.MonochromeEnabled || data.Monochrome != std::array<int, 3> { 21, 72, 7 };
 	std::ostringstream out;
 	out.imbue(std::locale::classic());
@@ -95,7 +97,7 @@ std::string Encode(const Data& data)
 	out << "; MonitorMage preset. Captured monitor calibration is never included.\r\n"
 		   "[LutWorkbench]\r\nVersion="
 		<< (data.kind == Kind::Look
-	            ? (gamut ? 8 : mixer                                              ? 7
+	            ? (toned ? 9 : gamut ? 8 : mixer ? 7
 	               : data.SaturationEnabled || data.Saturation != 100 ? (data.Saturation > 120 ? 6 : 5)
 	               : data.Adjustments != color::Adjustments {} ? (data.Adjustments.Imported[0].size() > 1024 ? 4 : 3)
 	                                                           : 2)
@@ -130,6 +132,10 @@ std::string Encode(const Data& data)
 			<< "\r\nToneEnabled=" << (adjustments.ToneEnabled ? "true" : "false") << "\r\n";
 		out << "CurvesEnabled=" << (adjustments.CurvesEnabled ? "true" : "false")
 			<< "\r\nImportEnabled=" << (adjustments.ImportEnabled ? "true" : "false") << "\r\n";
+		if (toned)
+			out << "SplitEnabled=" << (split.SplitEnabled ? "true" : "false")
+				<< "\r\nShadowWarmth=" << split.ShadowWarmth / 100.0
+				<< "\r\nHighlightWarmth=" << split.HighlightWarmth / 100.0 << "\r\n";
 		const auto samples = [&](const std::string& key, const std::vector<double>& values)
 		{
 			out << key << '=' << std::defaultfloat << std::setprecision(17);
@@ -200,7 +206,7 @@ Data Decode(const std::string& text)
 	};
 	const auto version = take("LutWorkbench.Version");
 	if (version != "1" && version != "2" && version != "3" && version != "4" && version != "5" && version != "6" &&
-	    version != "7" && version != "8")
+	    version != "7" && version != "8" && version != "9")
 		throw std::runtime_error("Unsupported preset version");
 	const auto type = take("LutWorkbench.Type");
 	Data result;
@@ -215,7 +221,7 @@ Data Decode(const std::string& text)
 		}
 		result.Contrast = ParseHundredths(take("Look.Contrast"), -25, 25);
 		result.Pivot = ParseHundredths(take("Look.Pivot"), 20, 80);
-		if (version == "3" || version == "4" || version == "5" || version == "6" || version == "7" || version == "8")
+		if (version == "3" || version == "4" || version == "5" || version == "6" || version == "7" || version == "8" || version == "9")
 		{
 			auto& adjustments = result.Adjustments;
 			const char* balance[] { "Adjustments.Red", "Adjustments.Green", "Adjustments.Blue", "Adjustments.Warmth",
@@ -242,6 +248,12 @@ Data Decode(const std::string& text)
 			adjustments.ToneEnabled = flag("Adjustments.ToneEnabled");
 			adjustments.CurvesEnabled = flag("Adjustments.CurvesEnabled");
 			adjustments.ImportEnabled = flag("Adjustments.ImportEnabled");
+			if (version == "9")
+			{
+				adjustments.SplitEnabled = flag("Adjustments.SplitEnabled");
+				adjustments.ShadowWarmth = ParseHundredths(take("Adjustments.ShadowWarmth"), -50, 50);
+				adjustments.HighlightWarmth = ParseHundredths(take("Adjustments.HighlightWarmth"), -50, 50);
+			}
 			const auto samples = [&](const std::string& key)
 			{
 				const auto text = take(key.c_str());
@@ -272,7 +284,7 @@ Data Decode(const std::string& text)
 			for (int i = 0; i < 3; ++i)
 				adjustments.Imported[i] = samples("Adjustments.Imported" + std::to_string(i));
 		}
-		if (version == "5" || version == "6" || version == "7" || version == "8")
+		if (version == "5" || version == "6" || version == "7" || version == "8" || version == "9")
 		{
 			const auto enabled = take("Matrix.Enabled");
 			if (enabled != "true" && enabled != "false")
@@ -280,7 +292,7 @@ Data Decode(const std::string& text)
 			result.SaturationEnabled = enabled == "true";
 			result.Saturation =
 				ParseHundredths(take("Matrix.Saturation"), 0, version != "5" ? color::SATURATION_MAXIMUM : 120);
-			if (version == "7" || version == "8")
+			if (version == "7" || version == "8" || version == "9")
 			{
 				const auto mono = take("Matrix.MonochromeEnabled");
 				if (mono != "true" && mono != "false")
@@ -291,7 +303,7 @@ Data Decode(const std::string& text)
 					result.Monochrome[i] = ParseHundredths(take(keys[i]), 0, 200);
 			}
 		}
-		if (version == "8")
+		if (version == "8" || version == "9")
 		{
 			const auto enabled = take("Gamut.Enabled");
 			if (enabled != "true" && enabled != "false") throw std::runtime_error("Invalid gamut enabled flag");

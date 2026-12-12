@@ -16,6 +16,8 @@ bool& AdjustmentEnabled(int effect)
 			return adjustments.LevelsEnabled;
 		case 5:
 			return adjustments.ToneEnabled;
+		case effect::SplitToning:
+			return adjustments.SplitEnabled;
 		case 6:
 			return adjustments.CurvesEnabled;
 		default:
@@ -133,6 +135,9 @@ std::vector<Parameter> SliderParameters()
 			     { L"Output white", 5, 100, &adjustments.Levels[color::OUTPUT_WHITE], 100 } };
 	if (selected_effect == effect::ShadowsHighlights)
 		return { { L"Shadows", -50, 50, &adjustments.Shadows }, { L"Highlights", -50, 50, &adjustments.Highlights } };
+	if (selected_effect == effect::SplitToning)
+		return { { L"Shadows", -50, 50, &adjustments.ShadowWarmth },
+		         { L"Highlights", -50, 50, &adjustments.HighlightWarmth } };
 	if (selected_effect == effect::GamutExpansion)
 		return { { L"Strength", 0, 100, &CurrentPreset(preset_role::Look).current.GamutStrength, 0 } };
 	if (selected_effect == effect::Saturation)

@@ -900,6 +900,11 @@ static void ResetSelectedEffect()
 			adjustments.Shadows = 0;
 			adjustments.Highlights = 0;
 		}
+		else if (selected_effect == effect::SplitToning)
+		{
+			adjustments.ShadowWarmth = 0;
+			adjustments.HighlightWarmth = 0;
+		}
 		else if (selected_effect == effect::CustomCurves)
 			adjustments.Curves = {};
 		else

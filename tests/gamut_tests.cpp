@@ -1,5 +1,6 @@
 #include "gamut_math.h"
 #include "mhc_profile.h"
+#include "hdr_to_sdr.h"
 #include <iostream>
 #include <limits>
 
@@ -23,6 +24,32 @@ int main()
 	try
 	{
 		const auto srgb = gamut::RgbToXyz(gamut::SRGB);
+		for (const auto& panel : { gamut::SRGB, gamut::DISPLAY_P3 })
+		{
+			const auto wire = gamut::Inverse(gamut::RgbToXyz(gamut::BT2020));
+			const auto compensation = hdr_to_sdr::PanelCompensation(panel);
+			const auto combined = gamut::Multiply(wire, gamut::Multiply(compensation, gamut::RgbToXyz(panel)));
+			for (size_t c = 0; c < 3; ++c)
+				Near(combined[c], gamut::IDENTITY[c]);
+		}
+		for (auto encoding : { hdr_to_sdr::Encoding::Srgb, hdr_to_sdr::Encoding::Gamma22, hdr_to_sdr::Encoding::Gamma24 })
+		{
+			const auto channels = hdr_to_sdr::Curves(203, encoding);
+			Check(channels[0] == channels[1] && channels[0] == channels[2], "Neutral axis tinted");
+			const auto& curve = channels[0];
+			Check(curve.size() == 4096 && curve.front() == 0 && curve.back() <= 1 &&
+			      std::is_sorted(curve.begin(), curve.end()), "Invalid tone curve");
+			long previous = -1;
+			for (double nits : { 0., 1., 5., 20., 80., 160., 203., 300., 500., 700., 1000., 2000. })
+			{
+				const double at = color::NitsToPq(nits) * (curve.size() - 1);
+				const auto index = static_cast<size_t>(at);
+				const double value = curve[index] + (curve[index + 1] - curve[index]) * (at - index);
+				const long quantized = std::lround(value * 255);
+				Check(quantized > previous, "Two test patches merged in SDR");
+				previous = quantized;
+			}
+		}
 		const auto desaturate = gamut::DesaturationXyz(gamut::SRGB.white, 0.9);
 		const auto white = gamut::ToXyz(gamut::SRGB.white);
 		Near(gamut::Multiply(desaturate, white), white);

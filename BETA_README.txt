@@ -1,5 +1,5 @@
 MonitorMage - Read me
-Development build 0.135.0 - favorite looks and matching screenshots
+Development build 0.136.0 - split toning, display presets and matching screenshots
 
 To compare two pictures of the same moment, open Settings, then Screenshots.
 Check Also save the original for comparison and choose Save. See SCREENSHOTS.txt
@@ -41,6 +41,28 @@ GET STARTED
 To keep your settings when moving to a new folder: exit MonitorMage, copy
 MonitorMage.ini and your saved looks from the old presets folder to the new
 folder, then open the new MonitorMage.exe. Settings are stored beside the app.
+
+TRY SPLIT TONING
+
+1. Choose Cool shadows and warm highlights from the top dropdown.
+   Select Split toning under Effects. Scroll down if you need to.
+2. Try Shadows at -0.25 and Highlights at 0.15. Dark areas take on a cool
+   tint and bright areas look warmer. Double-click either slider to reset it.
+3. Use Save as to keep your look. A look with split toning needs version
+   0.136 or later.
+
+REMEMBER A CORRECTION FOR ONE DISPLAY
+
+1. Select the display below the graph, then choose HDR gamma.
+2. Start with a saved correction preset. Check Remember preset for this
+   display in HDR or SDR, depending on the current Windows display mode.
+3. Choose a different saved preset or use Save as to create a separate one.
+   Editing the same preset changes it everywhere you use that file.
+4. Switch displays or change Windows HDR. MonitorMage remembers the preset
+   for each display and mode you checked. In SDR the correction still needs
+   Also apply when Windows HDR is off (SDR) to be turned on.
+5. Uncheck Remember preset to return to the shared choice. Duplicate mode
+   uses the shared choice because the screens share one adjustment.
 
 OPEN, HIDE OR EXIT
 

@@ -483,7 +483,7 @@ double EvaluateOutputCode(double code, int channel, const Output& output, const 
 		if (sdr_fix && !settings.CorrectionFirst)
 			code = color::SrgbEncode(std::pow(code, settings.Gamma));
 		if (!settings.Bypass)
-			for (int stage = 2; stage <= 7; ++stage)
+			for (int stage = 2; stage <= 8; ++stage)
 				code = color::ApplyStageToCode(code, channel, stage, settings.Adjustments, output.hdr, output.white);
 		return warm(code);
 	}
@@ -518,14 +518,14 @@ Ramp BuildGammaRamp(const Ramp& baseline, const Output& output, const Settings& 
 	color::Validate(settings.Adjustments);
 	if (!settings.Order.empty())
 	{
-		std::array<bool, 8> seen {};
+		std::array<bool, 9> seen {};
 		for (int stage : settings.Order)
 		{
-			if (stage < 0 || stage > 7 || seen[stage])
+			if (stage < 0 || stage > 8 || seen[stage])
 				throw std::invalid_argument("Invalid effect order");
 			seen[stage] = true;
 		}
-		if (settings.Order.size() != 8)
+		if (settings.Order.size() != 9 && (settings.Order.size() != 8 || seen[8] || settings.Adjustments.SplitEnabled))
 			throw std::invalid_argument("Incomplete effect order");
 	}
 	Ramp ramp {};

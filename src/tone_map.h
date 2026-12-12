@@ -7,6 +7,15 @@ namespace tone_map
 {
 using Rgb = std::array<float, 3>;
 
+// Match the research presenter's highlight curve. Both branches have
+// the same value and slope at the join. Units are multiples of paper white.
+template <typename T>
+inline T Shoulder(T relative)
+{
+	const T excess = relative - T(.75);
+	return excess <= 0 ? T(.8) * relative : T(.6) + T(.4) * excess / (excess + T(.5));
+}
+
 // Linear Rec.709, relative to paper white. Preserve the direction of the
 // color from neutral by reducing chroma equally across all three channels.
 inline Rgb ToSdr(Rgb rgb)
@@ -17,10 +26,9 @@ inline Rgb ToSdr(Rgb rgb)
 		return {};
 
 	const auto [low, high] = std::minmax_element(rgb.begin(), rgb.end());
-	if (y <= .75f && *low >= 0.0f && *high <= 1.0f)
-		return rgb;
-
-	const float mapped = y <= .75f ? y : 1.0f - .25f * std::exp(-4.0f * (y - .75f));
+	const float mapped = Shoulder(y);
+	if (y <= .75f && *low >= 0.0f && *high <= 1.25f)
+		return { .8f * rgb[0], .8f * rgb[1], .8f * rgb[2] };
 	float scale = mapped / y;
 	if (*low < 0.0f)
 		scale = mapped / (y - *low);

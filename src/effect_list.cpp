@@ -404,7 +404,7 @@ LRESULT CALLBACK EffectListWindowProc(HWND list, UINT message, WPARAM w_param, L
 				const int row = RowAtPoint(list, MAKELPARAM(point.x, point.y));
 				if (row >= 0 && row < static_cast<int>(state.order.size()))
 				{
-					SetCursor(LoadCursorW(nullptr, (RoleOfRow(list, row) != 1 && RoleOfRow(list, row) < 8) &&
+					SetCursor(LoadCursorW(nullptr, (RoleOfRow(list, row) != 1 && RoleOfRow(list, row) < effect::FirstWindows) &&
 					                                       point.x < ScaleForDpi(list, 28)
 					                                   ? IDC_SIZEALL
 					                                   : IDC_HAND));
@@ -433,7 +433,7 @@ LRESULT CALLBACK EffectListWindowProc(HWND list, UINT message, WPARAM w_param, L
 			// list-box double-click behavior rather than starting another drag.
 			if (message == WM_LBUTTONDBLCLK)
 				break;
-			if ((RoleOfRow(list, row) != 1 && RoleOfRow(list, row) < 8) &&
+			if ((RoleOfRow(list, row) != 1 && RoleOfRow(list, row) < effect::FirstWindows) &&
 			    GET_X_LPARAM(l_param) < ScaleForDpi(list, 28))
 			{
 				SelectRow(list, row);

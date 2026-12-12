@@ -1,5 +1,5 @@
 MonitorMage - beta test steps
-Development build 0.135.0
+Development build 0.136.0
 
 Try the sections that match how you normally use your computer. You do not
 need a second monitor or an HDR display to help test.
@@ -20,6 +20,20 @@ the look and that your screen goes back to its original colors after Exit.
    comparison and choose Save. Capture a moving scene with Gentle contrast.
    The regular picture and -Original.png should show exactly the same
    action with different contrast. On HDR, check both SDR copies too.
+
+   Select Split toning and try Shadows at -0.25 and Highlights at 0.15.
+   Check that the colors change in opposite directions and that Reset
+   returns both sliders to zero without switching the effect off.
+
+   If you use more than one display or switch Windows HDR on and off,
+   try Remember preset on the HDR gamma page. Pick a different saved
+   correction for each mode and switch back. Check again after restarting.
+
+   To test favorites, choose Grayscale in the editor. Right-click the tray
+   icon and choose Looks > Manage favorites > Add current look. Repeat
+   with Off. Turn on Start minimized in Settings. Exit from the tray and
+   start MonitorMage again. Use Looks in the tray to switch between the two
+   without opening the editor. Check that color disappears and comes back.
 
 2. TRY BLACK AND WHITE
    Choose Red filter B&W. Open Channel mixer and change Red, Green and Blue.

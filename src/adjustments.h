@@ -19,6 +19,8 @@ struct Adjustments
 	int Midtone = 100;
 	std::array<int, 4> Levels { 0, 100, 0, 100 }; // input black/white, output black/white
 	int Shadows = 0, Highlights = 0;
+	int ShadowWarmth = 0, HighlightWarmth = 0;
+	bool SplitEnabled = false;
 	bool BalanceEnabled = true, GammaEnabled = true, LevelsEnabled = true, ToneEnabled = true, CurvesEnabled = true,
 		 ImportEnabled = true;
 	std::array<std::vector<double>, 4> Curves;
@@ -28,6 +30,7 @@ struct Adjustments
 inline bool operator==(const Adjustments& a, const Adjustments& b)
 {
 	return a.Balance == b.Balance && a.Midtone == b.Midtone && a.Levels == b.Levels && a.Shadows == b.Shadows &&
+	       a.ShadowWarmth == b.ShadowWarmth && a.HighlightWarmth == b.HighlightWarmth && a.SplitEnabled == b.SplitEnabled &&
 	       a.Highlights == b.Highlights && a.BalanceEnabled == b.BalanceEnabled && a.GammaEnabled == b.GammaEnabled &&
 	       a.LevelsEnabled == b.LevelsEnabled && a.ToneEnabled == b.ToneEnabled && a.CurvesEnabled == b.CurvesEnabled &&
 	       a.ImportEnabled == b.ImportEnabled && a.Curves == b.Curves && a.Imported == b.Imported;
@@ -49,6 +52,8 @@ inline void Validate(const Adjustments& a)
 		RequireRange(value, 0, 100);
 	if (a.Levels[INPUT_WHITE] - a.Levels[INPUT_BLACK] < 5 || a.Levels[OUTPUT_WHITE] - a.Levels[OUTPUT_BLACK] < 5)
 		throw std::invalid_argument("Black and white points must be separated by at least 5 percent");
+	RequireRange(a.ShadowWarmth, -50, 50);
+	RequireRange(a.HighlightWarmth, -50, 50);
 	RequireRange(a.Shadows, -50, 50);
 	RequireRange(a.Highlights, -50, 50);
 	const auto curve = [](const std::vector<double>& points)
@@ -168,6 +173,14 @@ inline double ApplyStageToSignal(double x, int channel, int stage, const Adjustm
 	}
 	if (stage == 6 && a.CurvesEnabled)
 		return SampleSpline(a.Curves[channel + 1], SampleSpline(a.Curves[0], x));
+	if (stage == 8 && a.SplitEnabled && x > 0 && x < 1)
+	{
+		// Opposing red and blue curves taper to zero at black and paper white.
+		// Each lobe peaks at 25% or 75%. Even at maximum strength the slope stays positive.
+		const double dark = 1 - x;
+		const double warmth = a.ShadowWarmth * dark * dark + a.HighlightWarmth * x * x;
+		return x + (1 - channel) * .018 * x * dark * warmth;
+	}
 	if (stage == 7 && a.ImportEnabled)
 		return SampleCurve(a.Imported[channel], x);
 	return x;

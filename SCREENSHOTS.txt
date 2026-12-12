@@ -34,7 +34,8 @@ Your monitor's own picture settings cannot be included in a screenshot.
 HDR displays produce a 16-bit HDR PNG. Also save an SDR copy of HDR screenshots
 is on by default; the extra file ends in -SDR.png. This copy is easier to share
 with people who do not have an HDR screen or image viewer. Its brightness is
-adapted for SDR, so it will not have the same brightness as the HDR original.
+adapted for SDR. The copy leaves room for bright details such as clouds and
+reflections, so ordinary colors may look a little darker than in Beta 2.
 
 Saving a screenshot does not change your screen settings. Windows may briefly
 outline the display while capturing it. Protected content and some fullscreen

@@ -176,7 +176,7 @@ inline bool settings_page = false;
 inline int adjustment_page = -1, editing_channel = 0, dragged_point = -1, keyboard_point = 4;
 inline std::vector<int> effect_order { effect::ContrastCurves, effect::ColorBalance,      effect::MidtoneGamma,
 	                                   effect::Levels,         effect::ShadowsHighlights, effect::CustomCurves,
-	                                   effect::Imported1dLut,  effect::HdrGamma };
+	                                   effect::Imported1dLut, effect::SplitToning, effect::HdrGamma };
 inline applications::Configuration profile_configuration;
 inline applications::Focus foreground_program;
 inline applications::Action profile_action = applications::Action::Look;

@@ -104,6 +104,7 @@ void RefreshDisplayPresetControl()
 	const bool bound = HasDisplayPreset();
 	const bool saved = !CurrentPreset(preset_role::Correction).path.empty();
 	SetTextIfChanged(display_preset_control, display_key.empty() ? L"Select a single display to remember a preset" :
+	                 bound && !saved ? L"Choose a saved preset for this display" :
 	                 !bound && !saved ? L"Save a correction preset to remember it here" :
 	                 display_key.front() == L'H' ? L"Remember preset for this display in HDR" :
 	                                               L"Remember preset for this display in SDR");
@@ -138,6 +139,7 @@ void ToggleDisplayPreset()
 		preset_index[preset_role::Correction] = index;
 	}
 	LoadPresetControls();
+	RefreshPresetChoice();
 	ReconcileLiveCorrections();
 	RefreshInterface();
 }
@@ -432,7 +434,14 @@ void InitializePresets()
 			ShowPresetError(error);
 		}
 	}
-	ReadDisplayPresets(SettingsFilePath());
+	try
+	{
+		ReadDisplayPresets(SettingsFilePath());
+	}
+	catch (const std::exception& error)
+	{
+		ShowPresetError(error);
+	}
 	favorite_looks.clear();
 	if (!render_only || preset_ui_test)
 	{
@@ -464,7 +473,7 @@ void InitializePresets()
 			std::wistringstream in(order);
 			std::wstring part;
 			std::vector<int> candidate;
-			std::array<bool, 8> seen {};
+			std::array<bool, 9> seen {};
 			bool valid = true;
 			while (std::getline(in, part, L','))
 			{
@@ -472,7 +481,7 @@ void InitializePresets()
 				{
 					size_t consumed = 0;
 					int value = std::stoi(part, &consumed);
-					if (consumed != part.size() || value < 0 || value > 7 || seen[value])
+					if (consumed != part.size() || value < 0 || value > 8 || seen[value])
 					{
 						valid = false;
 						break;
@@ -486,12 +495,15 @@ void InitializePresets()
 					break;
 				}
 			}
-			if (valid && candidate.size() == 8)
+			// Old orders keep their existing stages in the same relative order.
+			if (valid && candidate.size() == 8 && !seen[effect::SplitToning])
+				candidate.insert(std::find(candidate.begin(), candidate.end(), effect::Imported1dLut) + 1, effect::SplitToning);
+			if (valid && candidate.size() == 9)
 				effect_order = candidate;
 		}
 		else if (correction_first)
 			effect_order = { effect::HdrGamma, effect::ContrastCurves,    effect::ColorBalance, effect::MidtoneGamma,
-				             effect::Levels,   effect::ShadowsHighlights, effect::CustomCurves, effect::Imported1dLut };
+				             effect::Levels,   effect::ShadowsHighlights, effect::CustomCurves, effect::Imported1dLut, effect::SplitToning };
 		wchar_t family[80] {};
 		GetPrivateProfileStringW(L"Appearance", L"Font", L"Bahnschrift", family, 80, SettingsFilePath().c_str());
 		for (const wchar_t* candidate : { L"Bahnschrift", L"Segoe UI", L"Segoe UI Semilight" })

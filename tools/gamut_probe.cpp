@@ -13,6 +13,7 @@
 #include <cstdint>
 #include "gamut_math.h"
 #include "mhc_profile.h"
+#include "hdr_to_sdr.h"
 
 namespace
 {
@@ -154,7 +155,8 @@ int wmain(int argc, wchar_t** argv)
 {
 	try
 	{
-		if ((argc == 4 || argc == 5) && std::wstring(argv[1]) == L"--prepare-profiles")
+		const bool tone_map = argc == 9 && std::wstring(argv[1]) == L"--prepare-hdr-to-sdr";
+		if (tone_map || ((argc == 4 || argc == 5) && std::wstring(argv[1]) == L"--prepare-profiles"))
 		{
 			const std::filesystem::path baseline_path(argv[2]), folder(argv[3]);
 			std::ifstream input(baseline_path, std::ios::binary | std::ios::ate);
@@ -167,6 +169,32 @@ int wmain(int argc, wchar_t** argv)
 				throw std::runtime_error("Baseline profile read failed");
 			std::filesystem::create_directories(folder);
 			std::array<std::vector<double>, 3> curves;
+			double minimum = .01, peak = 1499, full_frame = 799;
+			auto panel = gamut::SRGB;
+			if (tone_map)
+			{
+				const auto number = [](const std::wstring& text)
+				{
+					size_t end = 0;
+					const double value = std::stod(text, &end);
+					if (end != text.size() || !std::isfinite(value))
+						throw std::invalid_argument("Expected a finite luminance value");
+					return value;
+				};
+				const double white = number(argv[4]);
+				minimum = number(argv[5]);
+				peak = number(argv[6]);
+				full_frame = number(argv[7]);
+				if (std::wstring(argv[8]) == L"p3")
+					panel = gamut::DISPLAY_P3;
+				else if (std::wstring(argv[8]) != L"srgb")
+					throw std::invalid_argument("Expected srgb or p3 for the panel");
+				curves = hdr_to_sdr::Curves(white, hdr_to_sdr::Encoding::Srgb);
+				for (double nits : { 0., 1., 5., 20., 80., 160., 203., 300., 500., 700., 1000., 2000. })
+					std::wcout << nits << L" nits -> SDR "
+					           << std::lround(255 * hdr_to_sdr::MapPq(color::NitsToPq(nits), white,
+					                                                    hdr_to_sdr::Encoding::Srgb)) << L"/255\n";
+			}
 			if (argc == 5)
 			{
 				std::ifstream ramp_file(std::filesystem::path(argv[4]), std::ios::binary);
@@ -187,15 +215,19 @@ int wmain(int argc, wchar_t** argv)
 			const std::array<std::wstring, 4> names {
 				L"MonitorMage-Gamut-Identity", L"MonitorMage-Gamut-P3-50",
 				L"MonitorMage-Gamut-Desaturate-90", L"MonitorMage-Gamut-P3-100" };
-			for (int stage = 0; stage < 4; ++stage)
+			for (int stage = 0; stage < (tone_map ? 2 : 4); ++stage)
 			{
 				const double strength = stage == 3 ? limit : stage * 0.5 * limit;
-				const auto matrix = stage == 2
+				const auto matrix = tone_map ? (stage ? hdr_to_sdr::PanelCompensation(panel) : gamut::IDENTITY)
+				    : stage == 2
 					? gamut::DesaturationXyz(gamut::SRGB.white, 0.9)
 					: gamut::ExpansionXyz(gamut::SRGB, gamut::DISPLAY_P3, strength);
-				const auto bytes = mhc::Build(baseline, matrix, .01, 1499.0, 799.0, argc == 5 ? &curves : nullptr);
+				// For the SDR experiment, compare curves alone with curves plus
+				// primary compensation. Both profiles have identical metadata.
+				const auto bytes = mhc::Build(baseline, matrix, minimum, peak, full_frame,
+				                              tone_map || argc == 5 ? &curves : nullptr);
 				const std::wstring suffix = argc == 5 ? L"-WithGamma.icc" : L".icc";
-				const auto file = folder / (names[stage] + suffix);
+				const auto file = folder / (tone_map ? (stage ? L"SDR-Panel.icc" : L"SDR-Curves.icc") : names[stage] + suffix);
 				if (std::filesystem::exists(file))
 					throw std::runtime_error("An output profile already exists; choose a new folder");
 				std::ofstream output(file, std::ios::binary);
@@ -219,7 +251,8 @@ int wmain(int argc, wchar_t** argv)
 			return 0;
 		}
 		if (argc != 1)
-			throw std::invalid_argument("Usage: MonitorMageGamutProbe [--prepare-profiles baseline.icc output-folder]");
+			throw std::invalid_argument("Usage: MonitorMageGamutProbe [--prepare-profiles baseline.icc output-folder [ramp.bin]] "
+				"or --prepare-hdr-to-sdr baseline.icc folder white min peak full-frame srgb|p3");
 		std::wcout << std::fixed << std::setprecision(6);
 		std::wcout << L"MonitorMage gamut feasibility - read-only\n\n";
 		ComPtr<IDXGIFactory1> factory;

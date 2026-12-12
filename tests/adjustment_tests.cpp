@@ -91,7 +91,7 @@ int main()
 		hdr.white = 280;
 		live::Settings settings;
 		settings.HdrFix = false;
-		settings.Order = { 0, 2, 3, 4, 5, 6, 7, 1 };
+		settings.Order = { 0, 2, 3, 4, 5, 6, 7, 8, 1 };
 		Check(live::BuildGammaRamp(baseline, sdr, settings) == baseline,
 		      "Neutral adjustments must preserve calibration exactly");
 		Check(live::BuildGammaRamp(baseline, hdr, settings) == baseline,
@@ -109,7 +109,28 @@ int main()
 					Check(std::abs(static_cast<int>(now[c][i]) - old[c][i]) <= 1,
 					      "Neutral added stages must retain the verified HDR mapping");
 		}
-		for (int stage = 2; stage <= 7; ++stage)
+		for (int dark : { -50, 0, 50 })
+			for (int light : { -50, 0, 50 })
+			{
+				color::Adjustments split;
+				split.SplitEnabled = true;
+				split.ShadowWarmth = dark;
+				split.HighlightWarmth = light;
+				for (int c = 0; c < 3; ++c)
+				{
+					double last = -1;
+					for (int i = 0; i <= 1024; ++i)
+					{
+						const double x = i / 1024.0;
+						const double y = color::ApplyStageToSignal(x, c, 8, split);
+						Check(y > last && y >= 0 && y <= 1, "Split toning must preserve brightness order");
+						if (c == 1 || x == 0 || x >= 1)
+							Check(y == x, "Split toning endpoints and green must stay fixed");
+						last = y;
+					}
+				}
+			}
+		for (int stage = 2; stage <= 8; ++stage)
 		{
 			settings.Adjustments = {};
 			auto& adjustments = settings.Adjustments;
@@ -126,6 +147,12 @@ int main()
 			}
 			if (stage == 6)
 				adjustments.Curves[1] = { 0, .07, .17, .30, .46, .62, .76, .90, 1 };
+			if (stage == 8)
+			{
+				adjustments.SplitEnabled = true;
+				adjustments.ShadowWarmth = -35;
+				adjustments.HighlightWarmth = 25;
+			}
 			if (stage == 7)
 				adjustments.Imported = lut1d::DecodeCube("LUT_1D_SIZE 3\n0 0 0\n.3 .4 .5\n.9 .95 1\n");
 			for (const auto& output : { sdr, hdr })
@@ -149,7 +176,7 @@ int main()
 			data.Adjustments = adjustments;
 			const auto encoded = presets::Encode(data);
 			Check(presets::Decode(encoded) == data, "Every adjustment must roundtrip exactly");
-			Check(encoded.find("Version=3") != std::string::npos, "Extended looks must use version 3");
+			Check(encoded.find(stage == 8 ? "Version=9" : "Version=3") != std::string::npos, "Unexpected look format version");
 			presets::Draft draft { {}, data, data };
 			draft.current.Adjustments.BalanceEnabled = !data.Adjustments.BalanceEnabled;
 			Check(draft.IsDirty(), "Switches must participate in preset dirtiness");

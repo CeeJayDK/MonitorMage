@@ -39,8 +39,8 @@ std::vector<int> CreativeOrder()
 {
 	auto result = effect_order;
 	result.erase(std::remove(result.begin(), result.end(), 1), result.end());
-	result.push_back(10);
-	result.push_back(11);
+	result.push_back(effect::Saturation);
+	result.push_back(effect::ChannelMixer);
 	result.push_back(effect::GamutExpansion);
 	return result;
 }

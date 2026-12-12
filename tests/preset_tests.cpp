@@ -64,6 +64,17 @@ int main(int argc, char** argv)
 			expanded.GamutEnabled = false;
 			Check(presets::Decode(presets::Encode(expanded)) == expanded, "Disabled gamut strength must round-trip");
 		}
+		auto toned = look;
+		Check(!presets::Decode(look_text).Adjustments.SplitEnabled, "Older looks must keep split toning off");
+		toned.Adjustments.ShadowWarmth = -25;
+		toned.Adjustments.HighlightWarmth = 15;
+		for (bool enabled : { false, true })
+		{
+			toned.Adjustments.SplitEnabled = enabled;
+			Check(presets::Decode(presets::Encode(toned)) == toned, "Split toning must round-trip");
+		}
+		toned.Adjustments.ShadowWarmth = -51;
+		Rejects([&] { presets::Encode(toned); }, "Invalid warmth accepted");
 		auto invalid_gamut = look;
 		invalid_gamut.GamutStrength = 101;
 		Rejects([&] { presets::Encode(invalid_gamut); }, "Invalid gamut strength accepted");

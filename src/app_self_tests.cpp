@@ -325,6 +325,15 @@ int RunPresetUiTest()
 		command(ID_DISPLAY_PRESET);
 		if (!hdr_fix_enabled || !app_settings::ReadIniSection(test_settings_path, L"DisplayCorrections").empty())
 			return 304;
+		// A custom Beta 2 order gains Split toning beside Imported 1D LUT.
+		// All existing stages retain their relative order.
+		if (!WritePrivateProfileStringW(L"Effects", L"Order", L"2,7,6,0,4,1,3,5", test_settings_path.c_str()))
+			return 307;
+		preset_library = {};
+		preset_index = {};
+		InitializePresets();
+		if (effect_order != std::vector<int> { 2, 7, effect::SplitToning, 6, 0, 4, 1, 3, 5 })
+			return 308;
 		if (live_session.IsActive())
 			return 21;
 		return 0;
@@ -590,7 +599,7 @@ int RunEffectUiTest()
 	try
 	{
 		if (correction_first || !contrast_enabled || selected_effect != effect::ContrastCurves ||
-		    effect_order.size() != 8 || effect_order.back() != 1)
+		    effect_order.size() != 9 || effect_order.back() != 1)
 			return 70;
 		// Real rapid input is DOWN, UP, DBLCLK, UP, not two DOWN messages.
 		// Verify every press on every switch, including off-screen rows after
@@ -636,6 +645,17 @@ int RunEffectUiTest()
 			    CurrentPreset(preset_role::Correction).current != correction)
 				return 204;
 		}
+		choose(effect::SplitToning);
+		edit(0, -25);
+		edit(1, 15);
+		const auto split = CurrentSettings().Adjustments;
+		if (!split.SplitEnabled || split.ShadowWarmth != -25 || split.HighlightWarmth != 15)
+			return 305;
+		SendMessageW(reset_button, BM_CLICK, 0, 0);
+		if (!CurrentSettings().Adjustments.SplitEnabled || CurrentSettings().Adjustments.ShadowWarmth ||
+		    CurrentSettings().Adjustments.HighlightWarmth)
+			return 306;
+		SendMessageW(selected_effect_toggle, BM_CLICK, 0, 0);
 		const auto before = CurrentPreset(preset_role::Look).current;
 		choose(effect::HdrGamma);
 		click(effect::ContrastCurves);
@@ -744,7 +764,7 @@ int RunEffectUiTest()
 			return 147;
 		for (int effect :
 		     { effect::ContrastCurves, effect::HdrGamma, effect::ColorBalance, effect::MidtoneGamma, effect::Levels,
-		       effect::ShadowsHighlights, effect::NightLight, effect::Saturation, effect::ChannelMixer })
+		       effect::ShadowsHighlights, effect::SplitToning, effect::NightLight, effect::Saturation, effect::ChannelMixer })
 		{
 			selected_effect = effect;
 			RefreshInterface();
@@ -825,10 +845,11 @@ static int RunTabUiTest()
 	GetKeyboardState(saved_keys);
 	SetKeyboardState(keys);
 	int result = 0;
-	for (int page = 0; page < 11 && !result; ++page)
+	for (int page = 0; page <= effect::ChannelMixer && !result; ++page)
 	{
-		settings_page = page == 8;
-		selected_effect = settings_page ? 0 : page >= 9 ? page + 1 : page;
+		if (page == effect::NightLight) continue;
+		settings_page = page == effect::ColorFilters;
+		selected_effect = settings_page ? 0 : page;
 		RefreshInterface();
 		const auto original_look = CurrentPreset(preset_role::Look).current,
 				   original_correction = CurrentPreset(preset_role::Correction).current;
@@ -865,7 +886,7 @@ static int RunTabUiTest()
 		                         : selected_effect == effect::HdrGamma ? (IsWindowEnabled(white_slider) ? white_slider
 		                                                                  : gamma_position == 0         ? gamma_choice
 		                                                                                                : gamma_other)
-		                         : (selected_effect < effect::CustomCurves || selected_effect >= effect::Saturation)
+		                         : (selected_effect < effect::CustomCurves || selected_effect == effect::SplitToning || selected_effect >= effect::Saturation)
 		                             ? adjustment_sliders[0]
 		                         : selected_effect == effect::CustomCurves ? curve_channel
 		                                                                   : import_button;
@@ -1191,8 +1212,8 @@ static int TestMatrixEffects()
 	selected_effect = effect::Saturation;
 	settings_page = false;
 	RefreshInterface();
-	if (EffectListForRole(effect::Saturation) != effect_list || EffectListRow(effect::Saturation) != 7 ||
-	    !*ui::HelpTextForRegion(effect_list, 11) || SliderParameters().size() != 1)
+	if (EffectListForRole(effect::Saturation) != effect_list || EffectListRow(effect::Saturation) != 8 ||
+	    !*ui::HelpTextForRegion(effect_list, effect::Saturation + 1) || SliderParameters().size() != 1)
 		return 247;
 	if (!(GetWindowLongPtrW(preset_choice, GWL_STYLE) & WS_VISIBLE) ||
 	    !(GetWindowLongPtrW(reset_button, GWL_STYLE) & WS_VISIBLE))
@@ -1216,7 +1237,7 @@ static int TestMatrixEffects()
 		return 251;
 	selected_effect = effect::ChannelMixer;
 	RefreshInterface();
-	if (SliderParameters().size() != 3 || EffectListRow(effect::ChannelMixer) != 8)
+	if (SliderParameters().size() != 3 || EffectListRow(effect::ChannelMixer) != 9)
 		return 288;
 	SendMessageW(main_window, WM_COMMAND, ID_SELECTED_EFFECT_TOGGLE, 0);
 	if (CurrentPreset(preset_role::Look).current.MonochromeEnabled == before_matrix.MonochromeEnabled ||
@@ -1311,7 +1332,7 @@ static int TestEffectPageLayout()
 	// Verify real page/font clearance, including dropdown and button pages.
 	for (int effect : { effect::ContrastCurves, effect::HdrGamma, effect::ColorBalance, effect::MidtoneGamma,
 	                    effect::Levels, effect::ShadowsHighlights, effect::CustomCurves, effect::Imported1dLut,
-	                    effect::ColorFilters, effect::NightLight, effect::Saturation, effect::ChannelMixer })
+	                    effect::SplitToning, effect::ColorFilters, effect::NightLight, effect::Saturation, effect::ChannelMixer })
 	{
 		selected_effect = effect;
 		settings_page = false;

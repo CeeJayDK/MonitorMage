@@ -205,6 +205,7 @@ static std::optional<StartupOptions> ReadStartupOptions(int argument_count, LPWS
 	      std::wstring(arguments[1]) == L"--render-mixer" || std::wstring(arguments[1]) == L"--render-gamut")) ||
 		arguments && argument_count == 3 &&
 			(std::wstring(arguments[1]) == L"--render-saturation" ||
+	         std::wstring(arguments[1]) == L"--render-split-toning" ||
 	         std::wstring(arguments[1]) == L"--render-matrix-preview" ||
 	         std::wstring(arguments[1]) == L"--render-preview" || std::wstring(arguments[1]) == L"--render-hdr" ||
 	         std::wstring(arguments[1]) == L"--render-profiles" ||
@@ -575,6 +576,16 @@ static HWND PrepareRenderScene(const StartupOptions& options)
 		selected_effect = effect::GamutExpansion;
 		CurrentPreset(preset_role::Look).current.GamutEnabled = true;
 		CurrentPreset(preset_role::Look).current.GamutStrength = 75;
+		corrections_requested = true;
+		RefreshInterface();
+	}
+	if (options.render_mode == L"--render-split-toning")
+	{
+		selected_effect = effect::SplitToning;
+		auto& adjustments = CurrentPreset(preset_role::Look).current.Adjustments;
+		adjustments.SplitEnabled = true;
+		adjustments.ShadowWarmth = -25;
+		adjustments.HighlightWarmth = 15;
 		corrections_requested = true;
 		RefreshInterface();
 	}

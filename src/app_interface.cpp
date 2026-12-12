@@ -215,7 +215,7 @@ static void RefreshEffectLists(int source_index, bool valid)
 	                { return output.supported && night::IsDisplayIncluded(night_config, output.identity); });
 	enabled[effect::ColorFilters] = filter_state.on;
 	enabled[effect::NightLight] = night_config.Enabled;
-	effects::Update(windows_effect_list, { 8, 9 }, enabled, false, selected_effect, night_powered);
+	effects::Update(windows_effect_list, { effect::ColorFilters, effect::NightLight }, enabled, false, selected_effect, night_powered);
 	SetTextIfChanged(effect_title, effects::EFFECT_NAMES[selected_effect]);
 	SetTextIfChanged(selected_effect_toggle,
 	                 (std::wstring(effects::EFFECT_NAMES[selected_effect]) + L" on/off").c_str());
@@ -252,7 +252,8 @@ static void RefreshEffectDescription()
 		L"Input sets which tones become black or white. Output sets how dark or bright they can be.",
 		L"Adjust dark and bright areas separately while keeping pure black and white unchanged.",
 		L"Drag points to change the curve. Double-click resets a point; right-click resets the whole curve.",
-		L"Load color curves from a file. Supports 1D cube, spi1d, CAL, CSV and PNG/TIFF ramps, but not 3D LUTs."
+		L"Load color curves from a file. Supports 1D cube, spi1d, CAL, CSV and PNG/TIFF ramps, but not 3D LUTs.",
+		L"Move left for cooler colors or right for warmer colors. Try cool shadows and warm highlights."
 	};
 	if (selected_effect >= effect::FirstCreative && selected_effect < effect::FirstWindows)
 		SetTextIfChanged(effect_description, explanations[selected_effect]);
@@ -287,14 +288,14 @@ static COLORREF AdjustmentSliderColor(size_t i, const Parameter& p)
 		constexpr COLORREF CHANNEL_COLORS[] { RGB(245, 95, 104), RGB(92, 210, 126), RGB(90, 155, 248) };
 		colour = CHANNEL_COLORS[i];
 	}
-	if (selected_effect == effect::ColorBalance)
+	if (selected_effect == effect::ColorBalance || selected_effect == effect::SplitToning)
 	{
 		constexpr COLORREF CHANNEL_COLORS[] { RGB(245, 95, 104), RGB(92, 210, 126), RGB(90, 155, 248) };
-		if (i < 3)
+		if (selected_effect == effect::ColorBalance && i < 3)
 			colour = CHANNEL_COLORS[i];
 		else if (*p.value)
 		{
-			const auto target = i == 3 ? (*p.value > 0 ? RGB(255, 165, 82) : RGB(113, 173, 255))
+			const auto target = (selected_effect == effect::SplitToning || i == 3) ? (*p.value > 0 ? RGB(255, 165, 82) : RGB(113, 173, 255))
 			                           : (*p.value > 0 ? RGB(228, 112, 220) : RGB(104, 215, 139));
 			const double mix = .45 + .55 * std::abs(*p.value) / 50.0;
 			const auto blend = [&](int a, int b)
@@ -355,6 +356,11 @@ static void RefreshAdjustmentHelp(const std::vector<Parameter>& controls)
 	if (selected_effect >= effect::FirstCreative && selected_effect <= effect::ShadowsHighlights)
 		for (size_t i = 0; i < controls.size(); ++i)
 			ui::SetHelpText(adjustment_sliders[i], PARAMETER_HELP[selected_effect - effect::FirstCreative][i]);
+	if (selected_effect == effect::SplitToning)
+	{
+		ui::SetHelpText(adjustment_sliders[0], L"Shadow warmth");
+		ui::SetHelpText(adjustment_sliders[1], L"Highlight warmth");
+	}
 	if (selected_effect == effect::GamutExpansion)
 		ui::SetHelpText(adjustment_sliders[0], L"Gamut expansion strength");
 	if (selected_effect == effect::Saturation)
