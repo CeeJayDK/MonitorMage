@@ -45,7 +45,7 @@ public:
 		for (int r = 0; r < 5; ++r)
 			for (int c = 0; c < 5; ++c)
 				matrix[r][c] = value.transform[r][c];
-		return true;
+		return Finite(matrix);
 	}
 	bool Write(const Matrix& matrix) override
 	{

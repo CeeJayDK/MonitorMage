@@ -1,0 +1,33 @@
+#include "icon_resources.h"
+#include <winver.h>
+#include "app_version.h"
+
+1 VERSIONINFO
+FILEVERSION MONITORMAGE_VERSION_NUM
+PRODUCTVERSION MONITORMAGE_VERSION_NUM
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "MonitorMage Virtual HDR Setup"
+            VALUE "CompanyName", "CeeJay.dk"
+            VALUE "Comments", "https://CeeJay.dk"
+            VALUE "FileVersion", MONITORMAGE_VERSION
+            VALUE "InternalName", "MonitorMage Virtual HDR Setup"
+            VALUE "OriginalFilename", "Virtual HDR Setup.exe"
+            VALUE "ProductName", "MonitorMage Virtual HDR Setup"
+            VALUE "ProductVersion", MONITORMAGE_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
+IDI_LUT_HDR ICON "assets/icons/shared-16x10/hdr.ico"

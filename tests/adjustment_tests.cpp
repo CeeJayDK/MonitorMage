@@ -1,4 +1,4 @@
-#include "live_lut.h"
+#include "processing_state.h"
 #include "presets.h"
 #include "lut1d.h"
 #include <iostream>
@@ -32,6 +32,57 @@ int main()
 {
 	try
 	{
+		{
+			live::Output display {};
+			display.hdr = true;
+			display.white = 240;
+			live::Settings settings;
+			settings.HdrFix = false;
+			settings.Bypass = true;
+			settings.Order = { 0, 1, 2, 3, 4, 5, 6, 7, 8 };
+			live::ProcessingState active;
+			Check(!active.IsProcessing(true, display, settings), "Panel correction must start off");
+			settings.Panel = hdr_to_sdr::Target::Srgb;
+			Check(active.IsProcessing(true, display, settings), "Bypass must preserve the panel correction");
+			for (double white : { 80., 1000. })
+			{
+				display.white = white;
+				Check(live::BuildPanelCurves(display, settings)[0].size() == 4096, "Valid panel white endpoint");
+			}
+			for (double white : { 79.99, 1000.01 })
+			{
+				display.white = white;
+				Rejects([&] { live::BuildPanelCurves(display, settings); });
+			}
+			display.white = 240;
+			const auto reference = hdr_to_sdr::Curves(240, hdr_to_sdr::Encoding::Srgb);
+			for (auto mode : { hdr_to_sdr::Target::Srgb, hdr_to_sdr::Target::DisplayP3, hdr_to_sdr::Target::AdobeRgb })
+			{
+				settings.Panel = mode;
+				const auto curves = live::BuildPanelCurves(display, settings);
+				Check(curves[0] == curves[1] && curves[1] == curves[2], "Gray balance changed");
+				Check(curves[0].size() == 4096, "Panel curve resolution");
+				for (size_t i = 0; i < curves[0].size(); ++i)
+				{
+					const double expected = mode == hdr_to_sdr::Target::AdobeRgb ?
+						std::pow(color::SrgbDecode(reference[0][i]), 256.0 / 563.0) : reference[0][i];
+					Check(std::abs(curves[0][i] - expected) < 1e-8, "Unexpected panel curve");
+				}
+			}
+			settings.Bypass = false;
+			settings.Panel = hdr_to_sdr::Target::Srgb;
+			const auto neutral = live::BuildPanelCurves(display, settings);
+			for (size_t i = 0; i < neutral[0].size(); ++i)
+				Check(std::lround(65536 * neutral[0][i]) == std::lround(65536 * reference[0][i]),
+				      "Neutral look differs from reference profile B");
+			settings.NightWarmth = .5;
+			const auto warm = live::BuildPanelCurves(display, settings);
+			Check(warm[0][1500] > warm[2][1500], "Night light missing from panel profile");
+			settings.NightWarmth = 0;
+			display.hdr = false;
+			Check(!active.IsProcessing(true, display, settings), "Panel conversion must pause in SDR");
+			Rejects([&] { live::BuildPanelCurves(display, settings); });
+		}
 		{
 			const std::vector<double> example { 0, .2, .8, 1 };
 			Check(std::abs(color::SampleSpline(example, 1.0 / 6) - .0625) < 1e-14,
@@ -176,7 +227,7 @@ int main()
 			data.Adjustments = adjustments;
 			const auto encoded = presets::Encode(data);
 			Check(presets::Decode(encoded) == data, "Every adjustment must roundtrip exactly");
-			Check(encoded.find(stage == 8 ? "Version=9" : "Version=3") != std::string::npos, "Unexpected look format version");
+			Check(encoded.find(stage == 5 ? "Version=10" : stage == 8 ? "Version=9" : "Version=3") != std::string::npos, "Unexpected look format version");
 			presets::Draft draft { {}, data, data };
 			draft.current.Adjustments.BalanceEnabled = !data.Adjustments.BalanceEnabled;
 			Check(draft.IsDirty(), "Switches must participate in preset dirtiness");

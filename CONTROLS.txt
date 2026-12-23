@@ -1,0 +1,99 @@
+MONITORMAGE CONTROLS
+
+CHANGE LOOKS WITHOUT LEAVING A GAME
+
+1. Close older versions of MonitorMage. Keep the new folder in a fixed
+   location. If Windows hides file extensions, the app may just say
+   MonitorMage.
+2. Right-click MonitorMage.exe and choose Create shortcut. On Windows 11
+   you may need Show more options. Put the shortcut on the desktop.
+3. Right-click the shortcut, open Properties and select Shortcut. Add a
+   space and --next-look after the closing quote in Target. For example
+
+   "D:\Apps\MonitorMage\MonitorMage.exe" --next-look
+
+4. Click Shortcut key, press the combination you want and click OK.
+   Repeat with --previous-look. Try it on the desktop before starting a
+   game. Some games and keyboards take priority over Windows shortcuts.
+5. For special keys, use your keyboard software if available. Assign
+   Browser Forward and Back to the two shortcuts. You could use Favorites
+   for --pin-look or --next-favorite. MonitorMage does not remap any keys.
+
+USING A PHONE OR LAPTOP
+
+1. Connect both devices to a trusted home network. On your PC open
+   Settings > Remote... Select the PC address on that network. If you have
+   a VPN or virtual adapters, check that you chose your Wi-Fi or Ethernet
+   address. Click Start pairing. If Windows asks, allow private networks
+   only. Do not forward ports on your router.
+2. Scan the QR code with the phone camera or open the exact https address
+   shown on the PC in a recent browser. The QR contains only the address.
+3. The PC creates a temporary certificate. A browser warning is expected.
+   Check the address and compare the certificate's SHA-256 fingerprint
+   with the one in the Remote window before proceeding. If you cannot
+   verify it or the numbers differ, stop. Do not install a certificate or
+   disable browser security. Some mobile browsers do not show fingerprints.
+4. Type the eight digits shown on the PC. You have five attempts and five
+   minutes. Each session pairs one browser tab. Leave the Remote window
+   open or minimized while playing.
+5. Use the arrows to cycle through looks or tap a favorite. Power changes
+   the master switch. Bypass pauses creative effects. Select Follow PC to
+   release a pinned application profile. The sliders enable the effect and
+   edit the current look. If Autosave is on, this changes the saved look.
+6. Stop and disconnect ends the session. Closing the Remote window or
+   exiting MonitorMage also disconnects it. Start pairing again for a new
+   device, a new code or a new connection.
+
+The remote is off on every launch. It needs MonitorMage Remote.exe and
+Windows .NET Framework 4.8. The keyboard and command line work without it.
+
+COMMAND REFERENCE
+
+Run MonitorMage.exe followed by one command. Except for --help, --status
+and --power off, commands start MonitorMage in the tray if needed. The
+first instance handles all commands. Close any older version first.
+
+--help                    Show the commands.
+--status                  Show current state, saved looks and profiles.
+--list-looks              Show the same state including the looks list.
+--list-profiles           Show the same state including the profiles list.
+--look "Warm glow"        Choose a saved look by name.
+--next-look               Cycle through saved looks.
+--previous-look           Cycle in reverse. Both directions wrap around.
+--pin-look                Add the current saved look to tray favorites.
+--unpin-look              Remove it from tray favorites.
+--next-favorite           Cycle through pinned looks in tray order.
+--previous-favorite       Cycle in reverse.
+--profile "Game.exe"      Pin an existing application profile.
+--profile Desktop         Use your desktop look across applications.
+--profile-auto            Release the pin. Follow your automatic selection
+                          preference. Choosing a look also releases the pin.
+--power on                Turn master power on. Also accepts off or toggle.
+--bypass on               Bypass the look. Also accepts off or toggle.
+--set contrast 12         Set Contrast to +12%. Accepts -50 through 50.
+--set pivot 60            Move Pivot to 60%. Accepts 20 through 80.
+--set shadows -25         Darken the shadows. Accepts -50 through 50.
+--set highlights 25       Brighten highlights. Accepts -50 through 50.
+--set saturation 115      Set saturation in percent, from 0 to 300.
+--set warmth -10          Set warmth from -50 to 50.
+--screenshot              Request a capture using your screenshot settings.
+
+Switching looks preserves drafts in memory. Selecting a look while power
+is off or bypass is active leaves those switches alone. A profile pin
+lasts for this session. --profile takes a program name from your profile
+list, not the name of a saved look.
+
+FOR SCRIPTS
+
+The app is a Windows graphical program. Use a pipe in PowerShell to wait
+for its reply. For example
+
+  $state = .\MonitorMage.exe --status | ConvertFrom-Json
+  $state.looks
+  .\MonitorMage.exe --look "Warm glow" | Out-String
+
+Commands return UTF-8 JSON, except for --help. Exit code 0 means the
+request was accepted, 2 means invalid or unavailable, and 3 means the
+app could not be reached. Screenshot saving and display changes can
+finish after the reply. If a command times out, check --status before
+repeating it. Prefer explicit on and off commands in scripts.

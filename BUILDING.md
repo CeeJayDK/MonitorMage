@@ -29,9 +29,24 @@ cmake --build build-native
 ctest --test-dir build-native --output-on-failure
 ```
 
+### Optional Clang build
+
+From the same x64 developer prompt, put Ninja and LLVM's `bin` directory on
+PATH. Use a Clang version supported by your Visual Studio installation.
+I tested LLVM 22.1.8 with the Visual Studio 18.52 build tools.
+
+```bat
+cmake -S . -B build-clang -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang-cl
+cmake --build build-clang
+ctest --test-dir build-clang --output-on-failure
+```
+
+Keep the CPU-specific flags on the fpnge target. Enabling AVX2 for the
+whole program would prevent older PCs from using the fallback encoder.
+
 The main CMake target is internally named `LutWorkbench`; its output is
-`MonitorMage.exe`. The other executables are development tools and tests,
-not required by users of the app. The app uses the static MSVC runtime.
+`MonitorMage.exe`. Keep `MonitorMage Display Tests.exe` beside it for the optional
+dithering comparisons and `Virtual HDR Setup.exe` for Virtual HDR setup. The app uses the static MSVC runtime.
 
 `build.cmd` makes a release build. `build.cmd developer` makes a developer build,
 where **Save diagnostic logs** on the Settings page starts turned on. With that
@@ -49,9 +64,10 @@ window sizing, rendering and isolated helper-process recovery. Fake display APIs
 avoid changing screen colors in automated recovery tests.
 
 Some checks need access to a normal Windows desktop, global hotkeys or an
-isolated registry key. At beta preparation, 26 of 27 checks passed in the
-restricted development environment; `startup-registration` was denied registry
-access with error 5. Hardware validation is still needed for actual color output,
+isolated registry key. The 0.151 tree includes 38 checks with Remote enabled.
+If the .NET Framework C# compiler is missing, CMake warns and skips Remote
+and its integration test. Check the latest CTest summary for this build.
+Hardware validation is still needed for actual color output,
 startup at sign-in, sleep/resume and display-mode changes. See BETA_CHECKLIST.txt.
 
 `MonitorMageDdcProbe` is a development-only hardware research tool. Its inspect
@@ -60,7 +76,7 @@ can switch a monitor off. It is not included in the beta download.
 
 ## Package versions
 
-The first beta package is 0.111.2; its unchanged app executable is 0.111.0.
+Beta 2 packaged 0.133.0 as 0.133.1. The development build is 0.151.0.
 A package revision can update documentation without rebuilding the executable.
 
 ## Sample LUTs and licenses
@@ -68,3 +84,12 @@ A package revision can update documentation without rebuilding the executable.
 The example look presets are in `presets`. Optional import samples are in `luts`;
 that folder includes the separate CC0 and third-party notices for those data.
 The application license is LICENSE.txt.
+
+## Optional browser remote
+
+The native executable has no .NET dependency. If the Windows Framework64
+C# compiler is present, the build also produces MonitorMage Remote.exe
+and RemoteTests.exe. The companion targets .NET Framework 4.8 and embeds
+the HTML and JavaScript. Only ship the companion and CONTROLS.txt alongside
+the existing files. The integration test uses a hidden editor with temporary
+presets, no hardware writes, and an HTTPS listener on IPv4 loopback.

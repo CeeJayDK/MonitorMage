@@ -38,7 +38,7 @@ static bool PublishTrayState(bool force)
 	const auto origin =
 		application_context_active
 			? (foreground_program.IsManualOverride() ? L"Manual override: " : L"Application profile: ") +
-				  programs::DisplayName(foreground_program.FocusedProgram())
+				  programs::DisplayName(pinned_profile ? forced_rule.Executable : foreground_program.FocusedProgram())
 			: std::wstring(L"Manual look");
 	std::wstring look_state = (look.path.empty() ? std::wstring(L"Unsaved look") : look.path.stem().wstring()) +
 	                          (look.IsDirty() ? L" *" : L"");

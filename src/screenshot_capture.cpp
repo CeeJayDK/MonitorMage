@@ -1,4 +1,4 @@
-// A single, on-demand Desktop Duplication frame. No D3D device or capture
+// On-demand display capture with one retry for blank frames. No D3D device or capture
 // session survives the request, and no display settings are changed.
 #include "screenshot.h"
 #include <d3d11.h>
@@ -8,7 +8,7 @@
 
 namespace screenshot
 {
-Image CaptureHdrMonitor(HMONITOR monitor, ID3D11Device* device, ID3D11DeviceContext* context);
+Image CaptureMonitorFrame(HMONITOR monitor, bool hdr, ID3D11Device* device, ID3D11DeviceContext* context);
 namespace
 {
 using Microsoft::WRL::ComPtr;
@@ -109,7 +109,14 @@ std::array<float, 3> ReadPixel(const std::uint8_t* pixel, DXGI_FORMAT format, bo
 }
 }
 
-Image Capture(const std::wstring& display_name, bool expect_hdr)
+bool HasPicture(const Image& image)
+{
+	return std::any_of(image.pixels.begin(), image.pixels.end(), [](const auto& rgb) {
+		return rgb[0] > 0 || rgb[1] > 0 || rgb[2] > 0;
+	});
+}
+
+static Image CaptureOnce(const std::wstring& display_name, bool expect_hdr, bool retry, HMONITOR& target)
 {
 	ComPtr<IDXGIFactory1> factory;
 	Check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "Cannot find displays");
@@ -140,8 +147,9 @@ Image Capture(const std::wstring& display_name, bool expect_hdr)
 		if (!found)
 			adapter.Reset();
 	}
-	if (!found)
+	if (!found || (target && display.Monitor != target))
 		throw std::runtime_error("The selected display is no longer connected");
+	target = display.Monitor;
 	ComPtr<ID3D11Device> device;
 	ComPtr<ID3D11DeviceContext> context;
 	Check(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
@@ -153,8 +161,8 @@ Image Capture(const std::wstring& display_name, bool expect_hdr)
 	const bool color_known = SUCCEEDED(output.As(&color_output)) && SUCCEEDED(color_output->GetDesc1(&color_desc));
 	const bool pq = color_known && color_desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
 	const bool hdr_now = color_known ? pq : expect_hdr;
-	if (hdr_now)
-		return CaptureHdrMonitor(display.Monitor, device.Get(), context.Get());
+	if (hdr_now || retry)
+		return CaptureMonitorFrame(display.Monitor, hdr_now, device.Get(), context.Get());
 	HRESULT duplicate_result = DXGI_ERROR_UNSUPPORTED;
 	if (SUCCEEDED(output.As(&modern_output)))
 	{
@@ -178,6 +186,8 @@ Image Capture(const std::wstring& display_name, bool expect_hdr)
 	const AcquiredFrame frame { duplication.Get() };
 	if (info.ProtectedContentMaskedOut)
 		throw std::runtime_error("This image contains protected content and cannot be saved");
+	// A mouse-only duplication notification can arrive before the first desktop image.
+	if (!info.LastPresentTime.QuadPart) return {};
 	ComPtr<ID3D11Texture2D> texture;
 	Check(resource.As(&texture), "Cannot read the screen image");
 	D3D11_TEXTURE2D_DESC desc {};
@@ -233,5 +243,22 @@ Image Capture(const std::wstring& display_name, bool expect_hdr)
 			image.pixels[static_cast<size_t>(target_y) * image.width + target_x] = ReadPixel(pixel, desc.Format, pq);
 		}
 	return image;
+}
+
+Image Capture(const std::wstring& display_name, bool expect_hdr)
+{
+	// Drop the first capture and its GPU resources before opening a fresh session.
+	// Never retry a protected-content error or silently capture a different screen.
+	HMONITOR target = nullptr;
+	for (int attempt = 0; attempt < 2; ++attempt)
+	{
+		auto image = CaptureOnce(display_name, expect_hdr, attempt != 0, target);
+#ifdef MONITORMAGE_SIMULATE_EMPTY_FRAME
+		if (!attempt && GetEnvironmentVariableW(L"MONITORMAGE_TEST_EMPTY_FRAME", nullptr, 0))
+			image = {};
+#endif
+		if (HasPicture(image)) return image;
+	}
+	throw std::runtime_error("Windows returned a black picture twice. Try again with the game in borderless mode");
 }
 }

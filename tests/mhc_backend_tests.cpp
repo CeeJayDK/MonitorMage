@@ -6,6 +6,30 @@ int wmain(int argc, wchar_t** argv)
 {
 	if (argc == 7 && std::wstring(argv[1]) == L"--live-guard")
 		return live::RunRecoveryGuardian(argv[2], wcstoul(argv[3], nullptr, 10), argv[4], argv[5], argv[6]);
+	// Read the actual association and build the candidate in memory. Do
+	// not install, select, remove or restore any Windows color profile.
+	if (argc == 3 && std::wstring(argv[1]) == L"--check-virtual-hdr")
+	{
+		try
+		{
+			for (const auto& output : live::ActiveOutputs())
+			{
+				if (!output.hdr || output.name != argv[2]) continue;
+				mhc::Recovery state;
+				const auto prepared = mhc::Prepare(output.name, state, nullptr, true, output.label);
+				std::filesystem::remove(state.folder);
+				std::wcout << output.label << L" previous=" << state.previous_user
+				           << L" recognized=" << prepared.previous_panel_profile << L"\n";
+				return prepared.previous_panel_profile ? 0 : 1;
+			}
+			return 2;
+		}
+		catch (const std::exception& error)
+		{
+			std::cerr << error.what() << "\n";
+			return 3;
+		}
+	}
 	// Explicit hardware opt-in, never part of CTest. The same executable hosts
 	// Session's recovery helper, exactly as the distributed application does.
 	if (argc == 2 && (std::wstring(argv[1]) == L"--exercise-hdr" || std::wstring(argv[1]) == L"--exercise-crash"))

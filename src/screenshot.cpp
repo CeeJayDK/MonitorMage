@@ -59,6 +59,8 @@ float HalfToFloat(std::uint16_t value)
 	float magnitude = 0.0f;
 	if (exponent == 0)
 		magnitude = std::ldexp(static_cast<float>(mantissa), -24);
+	// Sanitize capture artifacts. Map NaN to black and infinities to signed
+	// scRGB limits (125 units = 10,000 nits) before further color math.
 	else if (exponent == 31)
 		magnitude = mantissa ? 0.0f : 125.0f;
 	else
@@ -163,6 +165,7 @@ std::vector<std::uint8_t> EncodeSdr(const Image& image, double white_nits)
 			rgb[i * 3 + c] = static_cast<std::uint8_t>(std::lround(std::clamp(pixel[c], 0.0f, 1.0f) * 255.0f));
 	}
 	// Called only by a screenshot worker (or an isolated test), never on startup.
+	if (CanUseFpnge()) return EncodeLevel4(image, rgb.data(), false);
 	static const bool initialized = [] { fpng::fpng_init(); return true; }();
 	(void)initialized;
 	std::vector<std::uint8_t> png;
@@ -261,8 +264,8 @@ bool Worker::Start(Request request, HWND notification_window, UINT message)
 			try
 			{
 				auto image = Capture(request.output.name, request.output.hdr);
-				if (request.capture_sound) PlayCaptureSound();
 				_result = ProcessAndSave(std::move(image), request);
+				if (request.capture_sound && !_result.file.empty()) PlayCaptureSound();
 			}
 			catch (const std::exception& error)
 			{

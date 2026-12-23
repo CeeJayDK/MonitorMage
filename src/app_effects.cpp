@@ -40,6 +40,16 @@ bool& CreativeEffectEnabled(int effect)
 
 void ToggleEffect(int effect)
 {
+	if (effect == effect::Dithering)
+	{
+		ChangeDither(ID_SELECTED_EFFECT_TOGGLE);
+		return;
+	}
+	if (effect == effect::HdrToSdr)
+	{
+		TogglePanel();
+		return;
+	}
 	if (effect == effect::SrgbClamp)
 	{
 		ToggleClamp();
@@ -103,7 +113,7 @@ void MoveCreative(int effect, int target)
 	order.insert(order.begin() + target, effect);
 	size_t index = 0;
 	for (auto& slot : effect_order)
-		if (slot != effect::HdrGamma)
+		if (slot != effect::HdrGamma && slot != effect::ShadowsHighlights)
 			slot = order[index++];
 	correction_first = ProcessingOrderIndex(effect::HdrGamma) < ProcessingOrderIndex(effect::ContrastCurves);
 	if (!render_only && !PersistPresetChoices())
@@ -133,7 +143,7 @@ std::vector<Parameter> SliderParameters()
 			     { L"Input white", 5, 100, &adjustments.Levels[color::INPUT_WHITE], 100 },
 			     { L"Output black", 0, 95, &adjustments.Levels[color::OUTPUT_BLACK] },
 			     { L"Output white", 5, 100, &adjustments.Levels[color::OUTPUT_WHITE], 100 } };
-	if (selected_effect == effect::ShadowsHighlights)
+	if (selected_effect == effect::ContrastCurves)
 		return { { L"Shadows", -50, 50, &adjustments.Shadows }, { L"Highlights", -50, 50, &adjustments.Highlights } };
 	if (selected_effect == effect::SplitToning)
 		return { { L"Shadows", -50, 50, &adjustments.ShadowWarmth },

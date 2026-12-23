@@ -1,5 +1,7 @@
 // The monitor preview: curves, color swatches, point editing, and LUT files.
 #include "app_state.h"
+#include "gradient_preview.h"
+#include "color_math.h"
 
 namespace app
 {
@@ -174,21 +176,26 @@ static RECT GraphWarningBounds(HWND hwnd, const wchar_t* text)
 	return area;
 }
 
-static bool ShowsColorReference()
+enum class MonitorView { Curves, Colors, Gradients };
+
+static MonitorView CurrentMonitorView()
 {
-	if (settings_page) return false;
+	if (settings_page) return MonitorView::Curves;
 	switch (selected_effect)
 	{
 		case effect::ColorBalance:
 		case effect::Saturation:
 		case effect::ChannelMixer:
 		case effect::GamutExpansion:
+		case effect::HdrToSdr:
 		case effect::SrgbClamp:
 		case effect::ColorFilters:
 		case effect::NightLight:
-			return true;
+			return MonitorView::Colors;
+		case effect::Dithering:
+			return MonitorView::Gradients;
 		default:
-			return false;
+			return MonitorView::Curves;
 	}
 }
 
@@ -207,18 +214,18 @@ void InvalidateGraph()
 	static std::wstring previous;
 	static RECT old_bounds {};
 	static bool had_warning = false;
-	static bool was_color_reference = false;
+	static MonitorView previous_view = MonitorView::Curves;
 	static unsigned previous_layout = 0;
-	const bool color_reference = ShowsColorReference();
-	if (color_reference != was_color_reference)
+	const auto view = CurrentMonitorView();
+	if (view != previous_view)
 	{
 		// The axis labels extend beyond the working plot rectangle.
 		RECT client {};
 		GetClientRect(curve_canvas, &client);
 		queue(client);
-		was_color_reference = color_reference;
+		previous_view = view;
 	}
-	else if (!color_reference || previous_layout != graph_layout_version)
+	else if (view == MonitorView::Curves || previous_layout != graph_layout_version)
 		queue(GraphUpdateBounds(curve_canvas));
 	wchar_t text[2048] {};
 	if (graph_status_visible)
@@ -273,8 +280,8 @@ static void DrawWebsiteLink(const DRAWITEMSTRUCT& item)
 	GetObjectW(ui_font, sizeof(style), &style);
 	style.lfHeight = -ScaleForDpi(8);
 	style.lfUnderline = GetPropW(website_link, L"LutProfileHover") != nullptr;
-	HFONT small = CreateFontIndirectW(&style);
-	const auto old = SelectObject(item.hDC, small ? small : ui_font);
+	HFONT branding_font = CreateFontIndirectW(&style);
+	const auto old = SelectObject(item.hDC, branding_font ? branding_font : ui_font);
 	SetBkMode(item.hDC, TRANSPARENT);
 	SetTextColor(item.hDC, RGB(0, 0, 0));
 	RECT area = item.rcItem;
@@ -282,8 +289,8 @@ static void DrawWebsiteLink(const DRAWITEMSTRUCT& item)
 	if (GetFocus() == website_link)
 		DrawFocusRect(item.hDC, &area);
 	SelectObject(item.hDC, old);
-	if (small)
-		DeleteObject(small);
+	if (branding_font)
+		DeleteObject(branding_font);
 	if (saved)
 		RestoreDC(item.hDC, saved);
 }
@@ -507,19 +514,32 @@ static void DrawEditableCurveHandles(HWND hwnd, HDC buffer, const RECT& plot_rec
 
 static void DrawGraphCurves(HWND hwnd, HDC buffer, const RECT& client, const RECT& plot_rect)
 {
-	const auto settings = CurrentSettings();
+	auto settings = CurrentSettings();
 	const auto output = OutputForPreview();
+	const bool compare = selected_effect == effect::ContrastCurves && !settings.Bypass &&
+	                     settings.Adjustments.ToneEnabled &&
+	                     (settings.Adjustments.Shadows || settings.Adjustments.Highlights);
 	plot::Paths paths;
 	std::vector<POINT> editable_path;
 	bool needs_guide = false;
 	for (auto& path : paths)
 		path.reserve(513);
-	if (selected_effect == effect::CustomCurves)
+	if (compare || selected_effect == effect::CustomCurves)
 		editable_path.reserve(513);
 	for (int i = 0; i <= 512; ++i)
 	{
 		const double x = i / 512.0;
 		POINT editable {};
+		if (compare)
+		{
+			// Remove only the two modifiers. Keep other effects in the reference.
+			settings.Adjustments.ToneEnabled = false;
+			double reference = 0;
+			for (int c = 0; c < 3; ++c)
+				reference += live::EvaluateOutputCode(x, c, output, settings) / 3;
+			editable_path.push_back(GraphPoint(plot_rect, x, reference));
+			settings.Adjustments.ToneEnabled = true;
+		}
 		if (selected_effect == effect::CustomCurves)
 		{
 			editable = GraphPoint(plot_rect, x, color::SampleSpline(settings.Adjustments.Curves[editing_channel], x));
@@ -539,13 +559,15 @@ static void DrawGraphCurves(HWND hwnd, HDC buffer, const RECT& client, const REC
 				needs_guide = true;
 		}
 	}
-	if (selected_effect == effect::CustomCurves && needs_guide)
+	if (compare || needs_guide)
 	{
-		HPEN guide = CreatePen(PS_DOT, 1, ui::THEME_MUTED);
+		const auto previous_mode = SetBkMode(buffer, TRANSPARENT);
+		HPEN guide = compare ? CreatePen(PS_DASH, 1, RGB(245, 180, 90)) : CreatePen(PS_DOT, 1, ui::THEME_MUTED);
 		const auto old_pen = SelectObject(buffer, guide);
 		Polyline(buffer, editable_path.data(), static_cast<int>(editable_path.size()));
 		SelectObject(buffer, old_pen);
 		DeleteObject(guide);
+		SetBkMode(buffer, previous_mode);
 	}
 	plot::DrawRgbCurves(buffer, client.right, client.bottom, paths, ScaleForDpi(2), &curve_scratch);
 	if (selected_effect == effect::CustomCurves)
@@ -592,6 +614,45 @@ static void DrawGraphAxisLabels(HDC buffer, const RECT& plot_rect, const Monitor
 		DeleteObject(tone_font);
 	if (axis_font)
 		DeleteObject(axis_font);
+}
+
+static dither::GradientPreview gradient_preview;
+
+void RefreshGradientFrame()
+{
+	gradient_preview.RequestFrame();
+	if (curve_canvas) InvalidateRect(curve_canvas, nullptr, FALSE);
+}
+
+void ReleaseCurveResources()
+{
+	gradient_preview.Reset();
+	curve_scratch.Reset();
+}
+
+static void DrawDitherGradients(HDC buffer, const RECT& area)
+{
+	const int width = area.right - area.left, height = area.bottom - area.top;
+	const int gap = ScaleForDpi(3);
+	if (width < 2 || height < 3 + 2 * gap) return;
+
+	// GDI fallback for printing, test captures and devices without FP16 presentation.
+	BITMAPINFO info {};
+	info.bmiHeader = { sizeof(BITMAPINFOHEADER), width, -1, 1, 32, BI_RGB };
+	std::vector<DWORD> line(width);
+	for (int row = 0; row < 3; ++row)
+	{
+		for (int x = 0; x < width; ++x)
+		{
+			const auto light = dither::Gradient(row, float(x) / (width - 1), false);
+			const auto gray = static_cast<DWORD>(std::lround(255 * color::SrgbEncode(light)));
+			line[x] = gray * 0x010101u;
+		}
+		const int top = area.top + (height + gap) * row / 3;
+		const int bottom = area.top + (height + gap) * (row + 1) / 3 - gap;
+		StretchDIBits(buffer, area.left, top, width, bottom - top, 0, 0, width, 1,
+		              line.data(), &info, DIB_RGB_COLORS, SRCCOPY);
+	}
 }
 
 static void DrawColorReference(HDC buffer, const RECT& area)
@@ -674,7 +735,27 @@ static void PaintCurveGraph(HWND hwnd, UINT message, WPARAM w_param)
 	const auto geometry = CalculateMonitorGeometry(hwnd);
 	DrawMonitorFrame(buffer, client, geometry);
 	const auto& plot_rect = geometry.plot;
-	if (ShowsColorReference())
+	const auto view = CurrentMonitorView();
+	const bool live_gradient = view == MonitorView::Gradients && !render_only && !graph_status_visible &&
+		message == WM_PAINT && IsWindowVisible(hwnd) && !IsIconic(main_window);
+	if (!live_gradient && message == WM_PAINT) gradient_preview.Reset();
+	if (view == MonitorView::Gradients)
+	{
+		if (!live_gradient || !gradient_preview.Show(hwnd, plot_rect, OutputForPreview().hdr, ScaleForDpi(3)))
+		{
+			DrawDitherGradients(buffer, plot_rect);
+			if (!render_only && !graph_status_visible)
+			{
+				auto label = plot_rect;
+				auto previous = SelectObject(buffer, ui_font);
+				SetTextColor(buffer, ui::THEME_TEXT);
+				SetBkMode(buffer, TRANSPARENT);
+				DrawTextW(buffer, L"8-bit preview", -1, &label, DT_LEFT | DT_SINGLELINE);
+				SelectObject(buffer, previous);
+			}
+		}
+	}
+	else if (view == MonitorView::Colors)
 		DrawColorReference(buffer, plot_rect);
 	else
 	{
@@ -690,6 +771,8 @@ static void PaintCurveGraph(HWND hwnd, UINT message, WPARAM w_param)
 
 LRESULT CALLBACK CurveWindowProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM l_param)
 {
+	if (message == WM_DESTROY || message == WM_DISPLAYCHANGE || (message == WM_SHOWWINDOW && !w_param))
+		gradient_preview.Reset();
 	if (message == WM_DRAWITEM && reinterpret_cast<DRAWITEMSTRUCT*>(l_param)->hwndItem == website_link)
 	{
 		DrawWebsiteLink(*reinterpret_cast<DRAWITEMSTRUCT*>(l_param));

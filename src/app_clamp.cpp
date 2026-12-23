@@ -1,5 +1,6 @@
 // Per-display sRGB correction. The selected gamut is never part of a shared look.
 #include "app_state.h"
+#include "diagnostics.h"
 
 namespace app
 {
@@ -20,7 +21,7 @@ std::wstring SelectedClampKey()
 void CommitClamp()
 {
 	if (!render_only) PersistPresetChoices();
-	if (!render_only && live_session.IsClampActive())
+	if (!render_only && (live_session.IsClampActive() || (live_session.IsPanelActive() && PanelForOutput(live_output) == hdr_to_sdr::Target::Off)))
 	{
 		const int result = live_session.Stop(true, false);
 		if (result != live::STOP_PENDING && result != 0 && result != 10 && result != 11)
@@ -94,6 +95,29 @@ clamp::Config ClampForOutput(const live::Output& output)
 	return at == clamp_configs.end() ? clamp::Config {} : at->second;
 }
 
+hdr_to_sdr::Target PanelForOutput(const live::Output& output)
+{
+	const auto at = panel_configs.find(ClampKey(output));
+	return at != panel_configs.end() && at->second.enabled ? at->second.target : hdr_to_sdr::Target::Off;
+}
+
+void TogglePanel()
+{
+	const auto key = SelectedClampKey();
+	if (key.empty()) return;
+	auto& config = panel_configs[key];
+	config.enabled = !config.enabled;
+	CommitClamp();
+}
+
+void ChangePanelMode(int index)
+{
+	const auto key = SelectedClampKey();
+	if (key.empty() || index < 0 || index > 2) return;
+	panel_configs[key].target = static_cast<hdr_to_sdr::Target>(index + 1);
+	CommitClamp();
+}
+
 void ToggleClamp()
 {
 	const auto key = SelectedClampKey();
@@ -105,6 +129,7 @@ void ToggleClamp()
 	}
 	auto& config = clamp_configs[key];
 	config.Enabled = !config.Enabled;
+	diagnostics::Record("Clamp switch=", config.Enabled, " panel=", diagnostics::Panel(config.Mode));
 	CommitClamp();
 }
 
@@ -120,6 +145,7 @@ void ChangeClampMode()
 		return;
 	}
 	clamp_configs[key].Mode = static_cast<int>(mode);
+	diagnostics::Record("Panel choice=", diagnostics::Panel(static_cast<int>(mode)));
 	CommitClamp();
 }
 
@@ -150,6 +176,7 @@ void ImportClampProfile()
 		auto& config = clamp_configs[key];
 		config.Imported = primaries;
 		config.Mode = 4;
+		diagnostics::Record("Panel choice=ICC");
 		CommitClamp();
 	}
 	catch (const std::exception& error)
@@ -171,15 +198,39 @@ void ResetClamp()
 
 void LayoutClampControls()
 {
+	const int width = ui::ContentWidth(panel_mode, ui_font, 190, 250);
+	PlaceControl(panel_mode, 198, 166, width, 160);
+	PlaceControl(virtual_hdr_setup, 212 + width, 164, ui::ContentWidth(virtual_hdr_setup, ui_font, 140, 280), 28);
 	PlaceControl(clamp_mode, 198, 166, ui::ContentWidth(clamp_mode, ui_font, 190, 250), 190);
 	PlaceControl(clamp_import, 466, 164, ui::ContentWidth(clamp_import, ui_font, 110, 200), 28);
 	PlaceControl(clamp_note, 198, 204, 558, 46);
-	for (HWND control : { clamp_mode, clamp_import, clamp_note })
+	for (HWND control : { panel_mode, virtual_hdr_setup, clamp_mode, clamp_import, clamp_note })
 		SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font), TRUE);
 }
 
 void RefreshClampControls()
 {
+	const bool panel = !settings_page && selected_effect == effect::HdrToSdr;
+	SetControlVisible(panel_mode, panel);
+	SetControlVisible(virtual_hdr_setup, panel);
+	if (panel)
+	{
+		const auto key = SelectedClampKey();
+		const auto at = panel_configs.find(key);
+		const int index = at == panel_configs.end() ? 0 : static_cast<int>(at->second.target) - 1;
+		if (SendMessageW(panel_mode, CB_GETCURSEL, 0, 0) != index)
+			SendMessageW(panel_mode, CB_SETCURSEL, index, 0);
+		SetControlEnabled(panel_mode, !key.empty());
+		SetControlVisible(clamp_mode, false);
+		SetControlVisible(clamp_import, false);
+		SetControlVisible(clamp_note, true);
+		SetTextIfChanged(clamp_note, key.empty() ? L"Use one display or Extend mode." :
+			!hdr_state.on ? L"Paused in SDR. This needs Windows HDR turned on." :
+			live_session.HasPreviousPanelProfile() ?
+				L"Using MonitorMage temporarily. Turning this off restores your saved Virtual HDR profile." :
+			L"HDR gamma and Gamut expansion pause while this correction is active.");
+		return;
+	}
 	const bool visible = !settings_page && selected_effect == effect::SrgbClamp;
 	for (HWND control : { clamp_mode, clamp_import, clamp_note }) SetControlVisible(control, visible);
 	if (!visible) return;
@@ -190,7 +241,9 @@ void RefreshClampControls()
 		SendMessageW(clamp_mode, CB_SETCURSEL, config.Mode, 0);
 	SetControlEnabled(clamp_mode, !key.empty());
 	SetControlEnabled(clamp_import, !key.empty());
-	const wchar_t* note = L"Use your monitor's native color mode. Avoid also limiting its colors in the monitor or graphics driver.";
+	const wchar_t* note = config.Mode == 0 ?
+		L"EDID reads your monitor's color range. To see its full range, turn off the clamp." :
+		L"Match your monitor's current color mode. Avoid applying a second clamp elsewhere.";
 	if (key.empty()) note = L"Use one display or Extend mode. Cloned displays share their color settings.";
 	else if (hdr_state.on) note = L"Paused in HDR. Windows already manages ordinary sRGB content in HDR mode.";
 	SetTextIfChanged(clamp_note, note);
@@ -210,6 +263,16 @@ std::wstring EncodeClampSettings()
 			text << xy.x << L" " << xy.y << L" ";
 		text << L"\r\n";
 	}
+	text << L"\r\n[HdrToSdr]\r\nDisplays=";
+	for (const auto& entry : panel_configs) text << entry.first << L",";
+	for (const auto& [key, config] : panel_configs)
+		text << L"\r\n" << key << L"=" << config.enabled << L" " << static_cast<int>(config.target);
+	text << L"\r\n";
+	text << L"\r\n[Dithering]\r\nDisplays=";
+	for (const auto& entry : dither_configs) text << entry.first << L",";
+	for (const auto& [key, config] : dither_configs)
+		text << L"\r\n" << key << L"=" << config.enabled << L" " << config.index;
+	text << L"\r\n";
 	return text.str();
 }
 
@@ -238,6 +301,35 @@ void ReadClampSettings(const std::wstring& path)
 			try { gamut::RgbToXyz(config.Imported); } catch (const std::exception&) { continue; }
 		}
 		clamp_configs.emplace(key, config);
+	}
+	dither_configs.clear();
+	GetPrivateProfileStringW(L"Dithering", L"Displays", L"", displays, 8192, path.c_str());
+	std::wistringstream dithering(displays);
+	while (std::getline(dithering, key, L','))
+	{
+		if (key.size() != 17 || key.find_first_not_of(L"0123456789abcdef") != 16 ||
+			(key.back() != L'H' && key.back() != L'S')) continue;
+		wchar_t value[32] {};
+		GetPrivateProfileStringW(L"Dithering", key.c_str(), L"", value, 32, path.c_str());
+		int enabled, mode;
+		std::wistringstream entry(value);
+		if (entry >> enabled >> mode && entry.eof() && (enabled == 0 || enabled == 1) &&
+			mode >= 0 && mode < dither::MODE_COUNT)
+			dither_configs.emplace(key, dither::Config { enabled == 1, mode });
+	}
+	DitherDisplayChanged();
+	panel_configs.clear();
+	GetPrivateProfileStringW(L"HdrToSdr", L"Displays", L"", displays, 8192, path.c_str());
+	std::wistringstream panels(displays);
+	while (std::getline(panels, key, L','))
+	{
+		if (key.size() != 16 || key.find_first_not_of(L"0123456789abcdef") != std::wstring::npos) continue;
+		wchar_t value[32] {};
+		GetPrivateProfileStringW(L"HdrToSdr", key.c_str(), L"", value, 32, path.c_str());
+		int enabled, target;
+		std::wistringstream entry(value);
+		if (entry >> enabled >> target && entry.eof() && (enabled == 0 || enabled == 1) && target >= 1 && target <= 3)
+			panel_configs.emplace(key, PanelConfig { enabled == 1, static_cast<hdr_to_sdr::Target>(target) });
 	}
 }
 }

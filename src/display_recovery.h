@@ -65,4 +65,14 @@ inline int MatchOutput(const std::vector<live::Output>& outputs, const live::Out
 	}
 	return best;
 }
+
+// A Windows source number can be recycled. Only follow a different monitor
+// when it is the sole identified screen, never for restoring a previous ramp.
+inline int SelectOutput(const std::vector<live::Output>& outputs, const live::Output& preference)
+{
+	const int match = MatchOutput(outputs, preference);
+	if (match >= 0 || outputs.size() != 1) return match;
+	const auto paths = MonitorPaths(outputs.front().identity);
+	return paths.size() == 1 && !paths.front().empty() ? 0 : -1;
+}
 }

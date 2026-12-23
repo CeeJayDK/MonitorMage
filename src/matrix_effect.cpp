@@ -105,10 +105,13 @@ struct Controller::Impl
 	bool exit_reported = false, mono = false;
 	std::array<int, 3> mix { 21, 72, 7 };
 	HWND owner = nullptr;
-	~Impl()
+	bool stopping = false;
+	~Impl() { RequestExit(); }
+	void RequestExit()
 	{
-		if (view && view->shared)
+		if (!stopping && view && view->shared)
 		{
+			stopping = true;
 			InterlockedIncrement(&view->shared->revision);
 			InterlockedExchange(&view->shared->wanted, -2);
 			InterlockedIncrement(&view->shared->revision);
@@ -149,6 +152,20 @@ void Controller::Stop()
 {
 	if (_impl)
 		Update(nullptr, -1);
+}
+
+State Controller::Finish()
+{
+	if (!_impl) return State::Off;
+	// Ask the worker to finish its own bounded restoration retries. If the
+	// wait expires the worker can still complete independently.
+	auto worker = std::move(_impl);
+	worker->RequestExit();
+	if (WaitForSingleObject(worker->process.handle, 1000) != WAIT_OBJECT_0)
+		return State::Failed;
+	DWORD code = 1;
+	if (!GetExitCodeProcess(worker->process.handle, &code) || code) return State::Failed;
+	return static_cast<State>(AtomicRead(worker->view->shared->state));
 }
 
 State Controller::CurrentState() const
@@ -606,6 +623,16 @@ int SelfTest()
 	api.reject = false;
 	if (engine.Apply(0) != State::Active)
 		return 21;
+	for (float invalid : { NAN, INFINITY, -INFINITY })
+	{
+		const auto applied = api.value;
+		api.value[0][0] = invalid;
+		if (engine.Apply(120) != State::Failed || engine.Stop() != State::Failed ||
+		    std::isfinite(api.value[0][0])) return 24;
+		api.value = applied;
+		if (engine.Stop() != State::Off || api.value != matrix_color::IdentityMatrix()) return 25;
+		if (engine.Apply(0) != State::Active) return 26;
+	}
 	api.reject = true;
 	if (engine.Stop() != State::Failed)
 		return 22;
@@ -669,6 +696,7 @@ int SelfTest()
 			return 14;
 		Handle observed_process(process_copy);
 		Mapping observed(controller._impl->mapping.handle);
+		if (controller.Finish() != State::Off || controller.CurrentState() != State::Off) return 43;
 		holder.reset();
 		if (WaitForSingleObject(observed_process.handle, 3000) != WAIT_OBJECT_0 || !observed.shared ||
 		    AtomicRead(observed.shared->state) != static_cast<LONG>(State::Off))

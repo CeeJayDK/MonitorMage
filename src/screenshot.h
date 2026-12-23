@@ -35,6 +35,9 @@ struct Result
 	std::wstring error;
 };
 
+bool HasPicture(const Image& image);
+bool CanUseFpnge();
+std::vector<std::uint8_t> EncodeLevel4(const Image& image, const void* rgb, bool hdr);
 Image Capture(const std::wstring& display_name, bool expect_hdr = false);
 Image Process(Image image, const Request& request);
 Result ProcessAndSave(Image image, const Request& request);

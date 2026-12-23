@@ -2,12 +2,13 @@
 #include "color_math.h"
 #include "gamut_math.h"
 #include "tone_map.h"
+#include "srgb_clamp.h"
 #include <array>
 #include <vector>
 
 namespace hdr_to_sdr
 {
-// Offline experiment for an SDR panel accepting an HDR10 signal. This
+// Output correction for an SDR panel accepting an HDR10 signal. This
 // assumes full-range RGB and a panel that ignores HDR metadata. An actual
 // HDR display would decode the resulting SDR values as PQ and look wrong.
 inline gamut::Matrix PanelCompensation(const gamut::Primaries& panel)
@@ -17,14 +18,34 @@ inline gamut::Matrix PanelCompensation(const gamut::Primaries& panel)
 	return gamut::ExpansionXyz(panel, gamut::BT2020, 1.0);
 }
 
-enum class Encoding { Srgb, Gamma22, Gamma24 };
+enum class Target { Off, Srgb, DisplayP3, AdobeRgb };
+enum class Encoding { Srgb, Gamma22, Gamma24, AdobeRgb };
+
+inline gamut::Matrix PanelMatrix(Target target)
+{
+	switch (target)
+	{
+		case Target::Srgb: return PanelCompensation(gamut::SRGB);
+		case Target::DisplayP3: return PanelCompensation(gamut::DISPLAY_P3);
+		case Target::AdobeRgb: return PanelCompensation(clamp::ADOBE_RGB);
+		default: throw std::invalid_argument("Invalid SDR display mode");
+	}
+}
+
+inline void ValidatePanelWhite(double nits)
+{
+	if (!std::isfinite(nits) || nits < 80 || nits > 1000)
+		throw std::invalid_argument("HDR to SDR needs Windows SDR white between 80 and 1000 nits.");
+}
 
 inline double MapPq(double pq, double white_nits, Encoding encoding)
 {
-	color::RequireRange(white_nits, 80, 1000);
+	ValidatePanelWhite(white_nits);
 	const double linear = tone_map::Shoulder(color::PqToNits(pq) / white_nits);
 	if (encoding == Encoding::Srgb)
 		return color::SrgbEncode(linear);
+	if (encoding == Encoding::AdobeRgb)
+		return std::pow(linear, 256.0 / 563.0);
 	return std::pow(linear, 1.0 / (encoding == Encoding::Gamma22 ? 2.2 : 2.4));
 }
 

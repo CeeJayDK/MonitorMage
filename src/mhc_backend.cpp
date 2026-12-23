@@ -1,4 +1,6 @@
 #include "mhc_backend.h"
+#include "virtual_hdr_registry.h"
+#include "diagnostics.h"
 #include "gamut_math.h"
 #include "live_lut.h"
 #include <icm.h>
@@ -22,7 +24,10 @@ COLORPROFILESUBTYPE ProfileType(const Recovery& state)
 void Check(HRESULT result)
 {
 	if (FAILED(result))
+	{
+		diagnostics::Record("Windows profile API failed HRESULT=", result);
 		throw std::runtime_error("Windows could not apply the color correction");
+	}
 }
 
 // Resolve optional exports only when this experimental effect is used.
@@ -80,61 +85,119 @@ std::wstring DefaultProfile(Api& api, const Recovery& state, DWORD scope, COLORP
 	return result;
 }
 
+// Profile B was installed before the setup companion existed, under two
+// names. Match the complete ICC file, never a filename or an MHC2 tag alone.
+bool KnownPanelProfile(const std::wstring& key, const wchar_t* directory, const std::wstring& name)
+{
+	virtual_hdr::Key device;
+	if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, (key + L"\\Device Parameters").c_str(), 0, KEY_QUERY_VALUE,
+	                  &device.value) != ERROR_SUCCESS || !virtual_hdr::Recognized(device.value))
+		return false;
+	const auto file = std::filesystem::path(directory) / std::filesystem::path(name).filename();
+	std::ifstream input(file, std::ios::binary | std::ios::ate);
+	if (!input || input.tellg() < 132 || input.tellg() > 1024 * 1024) return false;
+	Bytes bytes(static_cast<size_t>(input.tellg()));
+	input.seekg(0);
+	if (!input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) return false;
+	const auto hash = virtual_hdr::Hash(bytes.data(), bytes.size());
+	return hash == L"9e8a1590837a57e43b139b211f313b2c1902315303daaa32105134a9796b82ad" ||
+	       hash == L"591d0282be3854f697d2f5b74a62352932f65350a1209eada98cb034ad8e1e88";
+}
+
 bool Owned(const Recovery& state, const std::wstring& name)
 {
 	return std::any_of(std::begin(state.names), std::end(state.names),
 		[&](const auto& candidate) { return name == candidate; });
 }
 
-bool SourceStillMatches(const Recovery& state)
+// During recovery Windows may already have renumbered the sources. Match
+// the physical connection first and reject clones or ambiguous paths.
+template<class Matches>
+bool FindConnection(const DISPLAYCONFIG_PATH_INFO* paths, UINT32 count, const Recovery& state,
+                    UINT32& source, Matches matches)
+{
+	bool found = false;
+	for (UINT32 i = 0; i < count; ++i)
+	{
+		const auto& path = paths[i];
+		const auto& candidate = path.sourceInfo;
+		if (candidate.adapterId.LowPart != state.adapter.LowPart ||
+		    candidate.adapterId.HighPart != state.adapter.HighPart || !matches(path.targetInfo)) continue;
+		if (found) return false;
+		for (UINT32 j = 0; j < count; ++j)
+		{
+			const auto& other = paths[j].sourceInfo;
+			if (j != i && other.adapterId.LowPart == state.adapter.LowPart &&
+			    other.adapterId.HighPart == state.adapter.HighPart && other.id == candidate.id)
+				return false;
+		}
+		source = candidate.id;
+		found = true;
+	}
+	return found;
+}
+
+bool LocateSource(const Recovery& state, UINT32& source)
 {
 	UINT32 path_count = 0, mode_count = 0;
 	if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &path_count, &mode_count)) return false;
 	std::vector<DISPLAYCONFIG_PATH_INFO> paths(path_count);
 	std::vector<DISPLAYCONFIG_MODE_INFO> modes(mode_count);
 	if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &path_count, paths.data(), &mode_count, modes.data(), nullptr)) return false;
-	unsigned found = 0;
-	for (UINT32 i = 0; i < path_count; ++i)
+	return FindConnection(paths.data(), path_count, state, source, [&](const auto& info)
 	{
-		const auto& path = paths[i];
-		if (path.sourceInfo.adapterId.LowPart != state.adapter.LowPart ||
-			path.sourceInfo.adapterId.HighPart != state.adapter.HighPart || path.sourceInfo.id != state.source) continue;
 		DISPLAYCONFIG_TARGET_DEVICE_NAME target {};
-		target.header = { DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, sizeof(target), path.targetInfo.adapterId, path.targetInfo.id };
-		if (DisplayConfigGetDeviceInfo(&target.header) || _wcsicmp(target.monitorDevicePath, state.monitor) != 0) return false;
-		++found;
-	}
-	return found == 1;
+		target.header = { DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, sizeof(target), info.adapterId, info.id };
+		return DisplayConfigGetDeviceInfo(&target.header) == ERROR_SUCCESS &&
+		       _wcsicmp(target.monitorDevicePath, state.monitor) == 0;
+	});
 }
 
-void SelectProfile(Api& api, const Recovery& state, const wchar_t* name)
+bool SourceStillMatches(const Recovery& state)
 {
+	UINT32 source = 0;
+	return LocateSource(state, source) && source == state.source;
+}
+
+void SelectProfile(Api& api, Recovery& state, const wchar_t* name)
+{
+	for (int i = 0; i < 3; ++i)
+		if (name == state.names[i]) InterlockedExchange(&state.associated[i], 1);
 	Check(api.associate(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, name, state.adapter, state.source, TRUE, !state.sdr));
 	Check(api.select(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, name, CPT_ICC, ProfileType(state), state.adapter, state.source));
 	if (DefaultProfile(api, state, 1, ProfileType(state)) != name)
 		throw std::runtime_error("Windows did not confirm the color correction");
 }
 
-void Install(Api& api, const Recovery& state, const Prepared& data, int slot,
-	const gamut::Matrix& matrix, const live::Ramp& ramp)
+void Install(Api& api, Recovery& state, const Prepared& data, int slot,
+	const gamut::Matrix& matrix, const live::Ramp& ramp, const PanelTransform* panel = nullptr)
 {
 	std::array<std::vector<double>, 3> curves;
-	for (size_t c = 0; c < 3; ++c)
-		for (auto value : ramp[c]) curves[c].push_back(value / 65535.0);
-	const auto bytes = Build(data.baseline, matrix, data.minimum, data.peak, data.full_frame, &curves);
+	if (!panel)
+		for (size_t c = 0; c < 3; ++c)
+			for (auto value : ramp[c]) curves[c].push_back(value / 65535.0);
+	auto description = data.description;
+	if (slot == 2) description += L" (recovery)";
+	else if (panel) description += std::wstring(L" - ") + panel->mode;
+	const auto bytes = Build(data.baseline, matrix, data.minimum, data.peak, data.full_frame,
+	                         panel ? &panel->curves : &curves, description);
 	const auto file = std::filesystem::path(state.folder) / state.names[slot];
 	std::ofstream output(file, std::ios::binary | std::ios::trunc);
 	output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
 	output.close();
-	if (!output || !api.install(nullptr, file.c_str()))
+	if (!output) throw std::runtime_error("Cannot write temporary profile");
+	InterlockedExchange(&state.installed[slot], 1);
+	if (!api.install(nullptr, file.c_str()))
 		throw std::runtime_error("Windows could not install the temporary gamut profile");
 	std::error_code ignored;
 	std::filesystem::remove(file, ignored);
 }
 }
 
-Prepared Prepare(const std::wstring& display, Recovery& state, const clamp::Config* clamp)
+Prepared Prepare(const std::wstring& display, Recovery& state, const clamp::Config* clamp, bool converting,
+                 const std::wstring& label, bool neutral_sdr_recovery)
 {
+	state.neutral_sdr_recovery = neutral_sdr_recovery;
 	state.current_slot = -1;
 	state.sdr = clamp != nullptr;
 	Api api;
@@ -169,6 +232,9 @@ Prepared Prepare(const std::wstring& display, Recovery& state, const clamp::Conf
 			if (DisplayConfigGetDeviceInfo(&info.header) == ERROR_SUCCESS && info.mode != 0)
 				throw std::runtime_error("sRGB clamping is paused while Windows manages this display's colors.");
 		}
+		if (state.sdr)
+			diagnostics::Record("Display EDID vendor=", target.edidManufactureId, " model=", target.edidProductCodeId,
+				" connector=", static_cast<int>(target.outputTechnology));
 		wcscpy_s(state.monitor, target.monitorDevicePath);
 	}
 	if (found != 1) throw std::runtime_error("This color correction needs a single display or Extend mode.");
@@ -184,17 +250,32 @@ Prepared Prepare(const std::wstring& display, Recovery& state, const clamp::Conf
 	WCS_PROFILE_MANAGEMENT_SCOPE scope {};
 	Check(api.scope(state.adapter, state.source, &scope));
 	state.original_scope = scope;
-	if (!state.sdr && !DefaultProfile(api, state, scope, ProfileType(state)).empty())
-		throw std::runtime_error("Gamut expansion is paused to preserve your existing HDR calibration profile");
-	wcscpy_s(state.previous_user, DefaultProfile(api, state, 1, ProfileType(state)).c_str());
-	if (!state.sdr && state.previous_user[0])
-		throw std::runtime_error("Gamut expansion is paused to preserve your existing HDR calibration profile");
+	const auto previous = DefaultProfile(api, state, WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, ProfileType(state));
+	if (previous.size() >= std::size(state.previous_user)) throw std::runtime_error("Color profile name too long");
+	wcscpy_s(state.previous_user, previous.c_str());
 	auto baseline_name = DefaultProfile(api, state, scope, CPST_STANDARD_DISPLAY_COLOR_MODE);
-	if (state.sdr) baseline_name = L"sRGB Color Space Profile.icm";
+	if (neutral_sdr_recovery && (!state.sdr || !previous.empty() || !baseline_name.empty()))
+		throw std::runtime_error("SDR recovery skipped to keep the existing display profile");
+	if (state.sdr || converting) baseline_name = L"sRGB Color Space Profile.icm";
 	if (baseline_name.empty()) throw std::runtime_error("Experimental gamut expansion needs a display color profile");
 	wchar_t directory[MAX_PATH] {};
 	size = sizeof(directory);
 	if (!api.directory(nullptr, directory, &size)) throw std::runtime_error("Cannot locate Windows color profiles");
+	bool takeover = false;
+	if (!state.sdr)
+	{
+		const auto active = scope == WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER ? previous :
+		                    DefaultProfile(api, state, scope, ProfileType(state));
+		if (!active.empty() || !previous.empty())
+		{
+			if (!converting)
+				throw std::runtime_error("Gamut expansion is paused to preserve your existing HDR calibration profile");
+			takeover = scope == WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER &&
+			           KnownPanelProfile(key, directory, previous);
+			if (!takeover)
+				throw std::runtime_error("HDR to SDR is paused because this display already has an HDR profile.");
+		}
+	}
 	if (state.sdr)
 	{
 		const auto existing = DefaultProfile(api, state, scope, CPST_STANDARD_DISPLAY_COLOR_MODE);
@@ -214,6 +295,7 @@ Prepared Prepare(const std::wstring& display, Recovery& state, const clamp::Conf
 	}
 	const auto baseline_file = std::filesystem::path(directory) / std::filesystem::path(baseline_name).filename();
 	Prepared data;
+	data.previous_panel_profile = takeover;
 	std::ifstream input(baseline_file, std::ios::binary | std::ios::ate);
 	if (!input || input.tellg() < 132 || input.tellg() > 16 * 1024 * 1024)
 		throw std::runtime_error("The display color profile could not be read");
@@ -239,12 +321,16 @@ Prepared Prepare(const std::wstring& display, Recovery& state, const clamp::Conf
 			const auto overrides = parameters + L"\\EDID_OVERRIDE";
 			if (RegGetValueW(HKEY_LOCAL_MACHINE, overrides.c_str(), L"0", RRF_RT_REG_BINARY, nullptr,
 			                 override_block.data(), &override_bytes) == ERROR_SUCCESS && override_bytes == 128)
+			{
+				diagnostics::Record("EDID override present");
 				edid.assign(override_block.begin(), override_block.end());
+			}
 			panel = clamp::EdidPrimaries(edid);
 		}
 		else if (clamp->Mode == 1) panel = gamut::DISPLAY_P3;
 		else if (clamp->Mode == 2) panel = clamp::ADOBE_RGB;
 		else if (clamp->Mode == 4) panel = clamp->Imported;
+		data.panel_primaries = panel;
 		data.clamp_matrix = clamp::SdrMatrix(panel);
 		data.minimum = 0.0;
 		data.peak = data.full_frame = 300.0; // SDR metadata only; no brightness adjustment.
@@ -266,10 +352,18 @@ Prepared Prepare(const std::wstring& display, Recovery& state, const clamp::Conf
 			DXGI_OUTPUT_DESC1 desc {};
 			Check(modern->GetDesc1(&desc));
 			if (display != desc.DeviceName) continue;
+			if (state.sdr && diagnostics::enabled)
+			{
+				DXGI_ADAPTER_DESC1 gpu {};
+				if (SUCCEEDED(adapter->GetDesc1(&gpu)))
+					diagnostics::Record("GPU vendor=", gpu.VendorId, " device=", gpu.DeviceId);
+				diagnostics::Record("DXGI bits=", desc.BitsPerColor, " color_space=", desc.ColorSpace);
+			}
 			if (state.sdr && desc.ColorSpace != DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709)
 				throw std::runtime_error("Use ordinary SDR output for the sRGB clamp. This color mode is not yet supported.");
 			if (!state.sdr && desc.ColorSpace != DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
-				throw std::runtime_error("Gamut expansion is available when Windows HDR is on");
+				throw std::runtime_error(converting ? "HDR to SDR needs a full-range RGB HDR10 signal." :
+					"Gamut expansion is available when Windows HDR is on");
 			if (!state.sdr)
 			{
 				data.minimum = desc.MinLuminance;
@@ -284,33 +378,63 @@ Prepared Prepare(const std::wstring& display, Recovery& state, const clamp::Conf
 	const auto length = GetTempPathW(MAX_PATH, temp);
 	if (!length || length >= MAX_PATH) throw std::runtime_error("Cannot locate the temporary folder");
 	const auto token = std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
+	const auto purpose = converting ? L"HDR to SDR" : state.sdr ? L"sRGB clamp" : L"Gamut expansion";
+	data.description = L"MonitorMage - " + label.substr(0, 48) + L" - " + purpose;
+	auto stem = data.description;
+	for (auto& ch : stem)
+		if (ch < 32 || wcschr(L"<>:\"/\\|?*", ch)) ch = L'_';
 	const auto folder = std::filesystem::path(temp) / (L"MonitorMage-gamut-" + token);
 	if (!std::filesystem::create_directory(folder)) throw std::runtime_error("Cannot create a temporary color profile folder");
 	wcscpy_s(state.folder, folder.c_str());
 	for (int i = 0; i < 3; ++i)
-		wcscpy_s(state.names[i], (L"MonitorMage-gamut-" + token + L"-" + std::to_wstring(i) + L".icc").c_str());
+		wcscpy_s(state.names[i], (stem + L" - " + token + (i == 2 ? L"-recovery" : i ? L"-B" : L"-A") + L".icc").c_str());
 	InterlockedExchange(&state.prepared, 1);
 	return data;
 }
 
-static void ApplyWithApi(Api& api, Recovery& state, const Prepared& data, int strength, const live::Ramp& ramp)
+// Never uninstall a file that Windows may still have associated, even
+// when another profile has already become the default.
+static bool RemoveSlot(Api& api, Recovery& state, int slot)
+{
+	const auto name = state.names[slot];
+	if (state.associated[slot])
+	{
+		const auto hr = api.remove(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, name, state.adapter, state.source, !state.sdr);
+		if (FAILED(hr) && hr != HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) && hr != HRESULT_FROM_WIN32(ERROR_NOT_FOUND))
+			return false;
+		InterlockedExchange(&state.associated[slot], 0);
+	}
+	if (state.installed[slot])
+	{
+		const auto start = GetTickCount64();
+		const bool removed = api.uninstall(nullptr, name, TRUE) || GetLastError() == ERROR_FILE_NOT_FOUND;
+		state.timing.uninstall_ms += GetTickCount64() - start;
+		if (!removed) return false;
+		InterlockedExchange(&state.installed[slot], 0);
+	}
+	return true;
+}
+
+static void ApplyWithApi(Api& api, Recovery& state, const Prepared& data, int strength, const live::Ramp& ramp, const PanelTransform* panel = nullptr)
 {
 	if (strength < 0 || strength > 100) throw std::invalid_argument("Invalid gamut strength");
 	const auto current = DefaultProfile(api, state, 1, ProfileType(state));
 	WCS_PROFILE_MANAGEMENT_SCOPE active_scope {};
 	Check(api.scope(state.adapter, state.source, &active_scope));
+	if (state.neutral_sdr_recovery && (static_cast<DWORD>(active_scope) != state.original_scope ||
+	    !current.empty() || !DefaultProfile(api, state, active_scope, ProfileType(state)).empty()))
+		throw std::runtime_error("Display profile changed before SDR recovery");
 	if (state.activated && active_scope != WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER)
 		throw std::runtime_error("Another app changed the display color settings; its settings have been kept");
 	if (!current.empty() && !Owned(state, current) && current != state.previous_user)
 		throw std::runtime_error("Another app changed the display color profile; its settings have been kept");
 	// The third slot is reserved for a neutral matrix during recovery.
 	const int slot = current == state.names[0] ? 1 : 0;
-	api.remove(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, state.names[slot], state.adapter, state.source, !state.sdr);
-	api.uninstall(nullptr, state.names[slot], TRUE);
-	if (current.empty() || !Owned(state, current)) Install(api, state, data, 2, gamut::IDENTITY, ramp);
+	if (!RemoveSlot(api, state, slot)) throw std::runtime_error("Cannot replace the temporary color profile");
+	if (!state.neutral_sdr_recovery && (current.empty() || !Owned(state, current))) Install(api, state, data, 2, gamut::IDENTITY, ramp);
 	const double maximum = gamut::MaximumWireStrength(gamut::SRGB, gamut::DISPLAY_P3, gamut::BT2020);
-	Install(api, state, data, slot, state.sdr ? data.clamp_matrix :
-		gamut::ExpansionXyz(gamut::SRGB, gamut::DISPLAY_P3, strength / 100.0 * maximum), ramp);
+	Install(api, state, data, slot, panel ? panel->matrix : state.sdr ? data.clamp_matrix :
+		gamut::ExpansionXyz(gamut::SRGB, gamut::DISPLAY_P3, strength / 100.0 * maximum), ramp, panel);
 	InterlockedExchange(&state.current_slot, slot);
 	// Enabling the per-user list can initialize it from the system-wide list,
 	// replacing a profile selected before this call. Enable it first.
@@ -365,7 +489,7 @@ static bool RestoreWithApi(Api& api, Recovery& state)
 		(state.activated && active_scope != WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER);
 	if (!external)
 	{
-		if (Owned(state, current))
+		if (!state.neutral_sdr_recovery && Owned(state, current) && !state.previous_user[0])
 		{
 			tick = GetTickCount64();
 			SelectProfile(api, state, state.names[2]);
@@ -382,18 +506,24 @@ static bool RestoreWithApi(Api& api, Recovery& state)
 		if (state.previous_user[0]) SelectProfile(api, state, state.previous_user);
 		state.timing.original_ms += GetTickCount64() - tick;
 	}
-	for (const auto& name : state.names)
+	bool complete = true;
+	for (int i = 0; i < 3; ++i)
 	{
+		const auto name = state.names[i];
 		tick = GetTickCount64();
-		const auto removed = api.remove(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, name, state.adapter, state.source, !state.sdr);
-		if (FAILED(removed) && DefaultProfile(api, state, 1, ProfileType(state)) == name) Check(removed);
-		state.timing.remove_ms += GetTickCount64() - tick;
-		tick = GetTickCount64();
-		api.uninstall(nullptr, name, TRUE);
-		state.timing.uninstall_ms += GetTickCount64() - tick;
+		const auto prior = state.timing.uninstall_ms;
+		bool removed = RemoveSlot(api, state, i);
+		if (!removed)
+		{
+			Sleep(100);
+			removed = RemoveSlot(api, state, i);
+		}
+		complete = complete && removed;
+		state.timing.remove_ms += GetTickCount64() - tick - (state.timing.uninstall_ms - prior);
 		std::error_code ignored;
 		std::filesystem::remove(std::filesystem::path(state.folder) / name, ignored);
 	}
+	if (!complete) throw std::runtime_error("Windows could not remove a temporary color profile");
 	std::error_code ignored;
 	std::filesystem::remove(std::filesystem::path(state.folder), ignored);
 	tick = GetTickCount64();
@@ -410,35 +540,52 @@ static bool RestoreWithApi(Api& api, Recovery& state)
 	return !external;
 }
 
-void Apply(Recovery& state, const Prepared& data, int strength, const live::Ramp& ramp)
+// Read the effective scope, not just the user's stored preference. Do not
+// reselect anything during observation, even if another program took over.
+static const char* InspectWithApi(Api& api, const Recovery& state)
+{
+	WCS_PROFILE_MANAGEMENT_SCOPE scope {};
+	Check(api.scope(state.adapter, state.source, &scope));
+	const auto current = DefaultProfile(api, state, scope, ProfileType(state));
+	if (scope != WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER)
+		return current.empty() ? "system-none" : "system-other";
+	if (current.empty())
+		return "user-none";
+	const LONG slot = state.current_slot;
+	if (slot >= 0 && slot < 2 && current == state.names[slot])
+		return "user-expected";
+	if (current == state.previous_user)
+		return "user-previous";
+	return Owned(state, current) ? "user-other-slot" : "user-external";
+}
+
+const char* InspectSelection(const Recovery& state)
+{
+	if (!SourceStillMatches(state))
+		return "display-changed";
+	Api api;
+	return InspectWithApi(api, state);
+}
+
+void Apply(Recovery& state, const Prepared& data, int strength, const live::Ramp& ramp, const PanelTransform* panel)
 {
 	if (!SourceStillMatches(state)) throw std::runtime_error("The display configuration changed; gamut expansion has paused");
 	Api api;
-	ApplyWithApi(api, state, data, strength, ramp);
+	ApplyWithApi(api, state, data, strength, ramp, panel);
 }
 
 bool Restore(Recovery& state)
 {
 	if (!state.prepared) return true;
 	Api api;
-	if (!SourceStillMatches(state))
+	UINT32 source = 0;
+	for (int attempt = 0; !LocateSource(state, source); ++attempt)
 	{
-		// A source id can be reused after hotplug. Never select a matrix or
-		// restore an HDR ramp on whichever screen happens to have that id now.
-		// The per-monitor driver key and our unique installed files remain ours.
-		if (!api.use_user(state.driver, CLASS_MONITOR, state.original_scope == 1))
-			throw std::runtime_error("Cannot restore the previous display color settings");
-		for (const auto& name : state.names)
-		{
-			api.uninstall(nullptr, name, TRUE);
-			std::error_code ignored;
-			std::filesystem::remove(std::filesystem::path(state.folder) / name, ignored);
-		}
-		std::error_code ignored;
-		std::filesystem::remove(std::filesystem::path(state.folder), ignored);
-		InterlockedExchange(&state.prepared, 0);
-		return true;
+		if (attempt == 5)
+			throw std::runtime_error("Profile cleanup incomplete: original monitor unavailable or cloned");
+		Sleep(200);
 	}
+	state.source = source;
 	return RestoreWithApi(api, state);
 }
 
@@ -446,12 +593,28 @@ bool Restore(Recovery& state)
 // Windows color settings. Failures can occur between any two system calls.
 int SelfTest()
 {
+	// A reused source number alone must never authorize a profile change.
+	{
+		Recovery saved {};
+		DISPLAYCONFIG_PATH_INFO paths[2] {};
+		paths[0].targetInfo.id = 42;
+		paths[1].targetInfo.id = 17;
+		paths[1].sourceInfo.id = 1;
+		const auto matches = [](const auto& target) { return target.id == 17; };
+		UINT32 source = 0;
+		if (FindConnection(paths, 1, saved, source, matches)) return 33;
+		if (!FindConnection(paths, 2, saved, source, matches) || source != 1) return 34;
+		paths[1].sourceInfo.id = 0;
+		if (FindConnection(paths, 2, saved, source, matches)) return 35;
+		paths[1].sourceInfo.adapterId.LowPart = 1;
+		if (FindConnection(paths, 2, saved, source, matches)) return 36;
+	}
 	struct Fake
 	{
 		std::wstring current;
 		std::set<std::wstring> installed;
 		bool user_scope = false, fail_select = false, sdr = false;
-		unsigned writes = 0, selections = 0;
+		unsigned writes = 0, selections = 0, removal_failures = 0;
 	};
 	static thread_local Fake* fake = nullptr;
 	Fake context;
@@ -489,6 +652,11 @@ int SelfTest()
 	api.remove = [](WCS_PROFILE_MANAGEMENT_SCOPE, PCWSTR name, LUID, UINT32, BOOL advanced) -> HRESULT
 	{
 		if ((advanced != FALSE) != !fake->sdr) return E_INVALIDARG;
+		if (fake->removal_failures)
+		{
+			--fake->removal_failures;
+			return E_FAIL;
+		}
 		if (fake->current == name) fake->current.clear();
 		return S_OK;
 	};
@@ -526,10 +694,15 @@ int SelfTest()
 		}
 		live::Ramp ramp {};
 		for (auto& channel : ramp) for (size_t i = 0; i < 256; ++i) channel[i] = static_cast<WORD>(i * 257);
-		for (int test = 0; test < 8; ++test)
+		PanelTransform transform { gamut::ExpansionXyz(gamut::SRGB, gamut::BT2020, 1.0), L"sRGB", {} };
+		for (auto& curve : transform.curves)
+			for (int i = 0; i < 4096; ++i) curve.push_back(i / 4095.0);
+		for (int test = 0; test < 16; ++test)
 		{
 			const int scenario = test % 4;
-			const bool sdr = test >= 4;
+			const bool neutral = test >= 12;
+			const bool sdr = neutral || (test >= 4 && test < 8);
+			const auto* panel = !neutral && test >= 8 ? &transform : nullptr;
 			// The same restore/failure cases must also work for standard SDR profiles.
 			context = {};
 			context.sdr = sdr;
@@ -542,11 +715,59 @@ int SelfTest()
 			wcscpy_s(state.folder, folder.c_str());
 			wcscpy_s(state.names[0], L"Test-A.icc"); wcscpy_s(state.names[1], L"Test-B.icc"); wcscpy_s(state.names[2], L"Test-Neutral.icc");
 			state.prepared = 1;
-			if (scenario == 3) { state.original_scope = 1; wcscpy_s(state.previous_user, L"Previous.icc"); }
-			ApplyWithApi(api, state, data, 25, ramp);
+			if (neutral)
+			{
+				state.neutral_sdr_recovery = true;
+				context.user_scope = scenario != 0;
+				state.original_scope = context.user_scope;
+				if (scenario == 3)
+				{
+					// Another tool installed a calibration after preparation.
+					context.current = L"OtherApp.icc";
+					try
+					{
+						ApplyWithApi(api, state, data, 100, ramp);
+						return 25;
+					}
+					catch (const std::runtime_error&) {}
+					if (context.writes || context.selections) return 26;
+				}
+				else
+				{
+					ApplyWithApi(api, state, data, 100, ramp);
+					if (context.writes != 1 || context.current != state.names[0]) return 27;
+					if (scenario == 2) context.current = L"OtherApp.icc";
+				}
+				if (RestoreWithApi(api, state) != (scenario < 2)) return 28;
+				if (context.user_scope != (scenario != 0) || !context.installed.empty()) return 29;
+				if (context.current != (scenario < 2 ? L"" : L"OtherApp.icc")) return 30;
+				continue;
+			}
+			if (scenario == 3)
+			{
+				state.original_scope = 1;
+				wcscpy_s(state.previous_user, L"Previous.icc");
+				context.current = state.previous_user;
+				context.user_scope = true;
+			}
+			ApplyWithApi(api, state, data, 25, ramp, panel);
 			if (!context.user_scope || context.current != state.names[0]) return 1;
-			ApplyWithApi(api, state, data, 100, ramp);
+			ApplyWithApi(api, state, data, 100, ramp, panel);
 			if (context.current != state.names[1]) return 2;
+			if (sdr)
+			{
+				const auto selections = context.selections;
+				if (std::string(InspectWithApi(api, state)) != "user-expected") return 20;
+				context.current = L"OtherApp.icc";
+				if (std::string(InspectWithApi(api, state)) != "user-external") return 21;
+				context.current.clear();
+				if (std::string(InspectWithApi(api, state)) != "user-none") return 22;
+				context.user_scope = false;
+				if (std::string(InspectWithApi(api, state)) != "system-none") return 23;
+				if (selections != context.selections) return 24;
+				context.user_scope = true;
+				context.current = state.names[1];
+			}
 			if (scenario == 0)
 			{
 				const auto writes = context.writes;
@@ -572,10 +793,19 @@ int SelfTest()
 			{
 				context.fail_select = true;
 				bool failed = false;
-				try { ApplyWithApi(api, state, data, 50, ramp); } catch (...) { failed = true; }
+				try { ApplyWithApi(api, state, data, 50, ramp, panel); } catch (...) { failed = true; }
 				context.fail_select = false;
 				if (!failed) return 3;
 			}
+			if (scenario == 3)
+			{
+				context.removal_failures = 2;
+				try { RestoreWithApi(api, state); return 31; }
+				catch (const std::runtime_error&) {}
+				if (!state.prepared || !context.installed.count(state.names[0]) ||
+				    context.current != state.previous_user) return 32;
+			}
+			if (scenario == 0) context.removal_failures = 1;
 			const bool restored = RestoreWithApi(api, state);
 			if (restored != (scenario != 1) || !context.installed.empty()) return 4;
 			if (scenario == 1 && context.current != L"OtherApp.icc") return 5;

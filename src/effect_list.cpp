@@ -25,7 +25,7 @@ struct State
 	std::function<void(int, int)> move;
 	bool initialized = false, paused = false;
 	bool powered = true, tracking = false;
-	bool gamut_powered = true, clamp_powered = true;
+	bool gamut_powered = true, clamp_powered = true, panel_powered = true, dither_powered = true;
 	int selected_role = -1;
 	bool buffering = false;
 	std::array<bool, effect::Count> enabled {};
@@ -591,16 +591,19 @@ void Attach(HWND list, std::function<void(int)> toggle, std::function<void(int, 
 }
 
 void Update(HWND list, const std::vector<int>& order, const std::array<bool, effect::Count>& enabled, bool paused,
-            int selected_role, bool powered, bool gamut_powered, bool clamp_powered)
+            int selected_role, bool powered, bool gamut_powered, bool clamp_powered, bool panel_powered, bool dither_powered)
 {
 	auto state = GetListState(list);
 	if (!state)
 		return;
-	if (state->powered != powered || state->gamut_powered != gamut_powered || state->clamp_powered != clamp_powered)
+	if (state->powered != powered || state->gamut_powered != gamut_powered || state->clamp_powered != clamp_powered ||
+	    state->panel_powered != panel_powered || state->dither_powered != dither_powered)
 	{
 		state->powered = powered;
 		state->gamut_powered = gamut_powered;
 		state->clamp_powered = clamp_powered;
+		state->panel_powered = panel_powered;
+		state->dither_powered = dither_powered;
 		InvalidateRect(list, nullptr, FALSE);
 	}
 	state->updating = true;
@@ -660,7 +663,9 @@ static bool DrawRow(const DRAWITEMSTRUCT& item)
 		return false;
 	const int effect = static_cast<int>(item.itemData);
 	const bool enabled = state->enabled[effect];
-	const bool powered = effect == effect::SrgbClamp ? state->clamp_powered :
+	const bool powered = effect == effect::Dithering ? state->dither_powered :
+		effect == effect::HdrToSdr ? state->panel_powered :
+		effect == effect::SrgbClamp ? state->clamp_powered :
 		state->powered && (effect != effect::GamutExpansion || state->gamut_powered);
 	const bool selected = (item.itemState & ODS_SELECTED) != 0;
 	const auto rect = item.rcItem;
@@ -690,9 +695,9 @@ static bool DrawRow(const DRAWITEMSTRUCT& item)
 	DeleteObject(brush);
 	auto font = reinterpret_cast<HFONT>(SendMessageW(list, WM_GETFONT, 0, 0));
 	auto old_font = SelectObject(dc, font);
-	SetTextColor(dc, enabled && ((effect != effect::HdrGamma && effect != effect::GamutExpansion && effect != effect::SrgbClamp) || powered) ? ui::THEME_TEXT : ui::THEME_MUTED);
-	RECT label { rect.left + ScaleForDpi(list, 29), rect.top + ScaleForDpi(list, 2), rect.right - ScaleForDpi(list, 37),
-		         rect.top + ScaleForDpi(list, 20) };
+	SetTextColor(dc, enabled && ((effect != effect::HdrGamma && effect != effect::GamutExpansion && effect != effect::SrgbClamp && effect != effect::HdrToSdr && effect != effect::Dithering) || powered) ? ui::THEME_TEXT : ui::THEME_MUTED);
+	RECT label { rect.left + ScaleForDpi(list, 29), rect.top + ScaleForDpi(list, 1), rect.right - ScaleForDpi(list, 37),
+		         rect.top + ScaleForDpi(list, 19) };
 	DrawTextW(dc, EFFECT_NAMES[effect], -1, &label, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
 	LOGFONTW small {};
 	GetObjectW(font, sizeof(small), &small);
@@ -700,11 +705,13 @@ static bool DrawRow(const DRAWITEMSTRUCT& item)
 	HFONT sub_font = CreateFontIndirectW(&small);
 	SelectObject(dc, sub_font);
 	SetTextColor(dc, ui::THEME_MUTED);
-	label.top = rect.top + ScaleForDpi(list, 20);
-	label.bottom = rect.bottom - ScaleForDpi(list, 3);
+	label.top = rect.top + ScaleForDpi(list, 19);
+	label.bottom = rect.bottom - ScaleForDpi(list, 2);
 	DrawTextW(dc,
 	          effect == effect::HdrGamma && state->paused ? L"Paused by app"
 	          : effect == effect::GamutExpansion          ? L"Experimental / HDR"
+	          : effect == effect::Dithering              ? L"NVIDIA / monitor"
+	          : effect == effect::HdrToSdr                ? L"Experimental / HDR"
 	          : effect == effect::SrgbClamp                ? L"Monitor correction"
 	          : effect >= effect::FirstWindows            ? L"All displays"
 	          : effect != effect::HdrGamma                ? L"Creative look"

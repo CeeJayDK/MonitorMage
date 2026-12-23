@@ -31,6 +31,7 @@ struct Data
 	bool HdrFix = true;
 	bool ApplyInSdr = false;
 	bool ContrastEnabled = true;
+	bool LegacyToneOrder = false; // Preserve the separate shadows stage in existing looks.
 	int Saturation = 100;           // Percent; 0 grayscale, 100 unchanged, up to 300 boosted.
 	bool SaturationEnabled = false; // Old presets never enable a global matrix.
 	bool MonochromeEnabled = false;

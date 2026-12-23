@@ -5,6 +5,7 @@ namespace app
 {
 std::wstring CurrentProfileShortName()
 {
+	if (pinned_profile && !forced_rule.Executable.empty()) return programs::DisplayName(forced_rule.Executable);
 	if (application_context_active && !foreground_program.IsManualOverride())
 		return programs::DisplayName(foreground_program.FocusedProgram());
 	return L"Desktop";
@@ -12,7 +13,8 @@ std::wstring CurrentProfileShortName()
 
 void ManualLookOverride()
 {
-	if (profile_configuration.Enabled && application_context_active)
+	pinned_profile = false;
+	if (application_context_active)
 		foreground_program.SetManualOverride();
 	else
 	{
@@ -25,11 +27,14 @@ void ManualLookOverride()
 
 void ApplyApplicationProfile(bool force)
 {
-	if (profile_configuration.Enabled && foreground_program.IsManualOverride() && !force)
+	if (pinned_profile && !force) return;
+	if (foreground_program.IsManualOverride() && !force)
 		return;
 	if (force)
 		foreground_program.ClearManualOverride();
 	auto decision = applications::ResolveForProgram(profile_configuration, foreground_program.FocusedProgram());
+	if (pinned_profile)
+		decision = { forced_rule.Action, forced_rule.Look, !forced_rule.Executable.empty() };
 	// Switching between programs without profiles does not change the look.
 	// Avoid re-querying displays and reapplying curves on every focus change.
 	if (!force && !decision.matched && !application_context_active)
@@ -132,6 +137,7 @@ bool ApplyProfileConfiguration(const applications::Configuration& candidate)
 			RefreshInterface();
 			return false;
 		}
+		pinned_profile = false;
 		foreground_program.ClearManualOverride();
 		profile_message.clear();
 		ApplyApplicationProfile(true);

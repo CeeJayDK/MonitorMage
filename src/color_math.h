@@ -15,6 +15,12 @@ inline void RequireRange(double value, double low, double high)
 		throw std::invalid_argument("Color parameter outside supported range");
 }
 
+// Convert between the saved pivot and the slider, where right always brightens.
+inline int MirrorPivot(int contrast, int pivot)
+{
+	return contrast > 0 ? 100 - pivot : pivot;
+}
+
 // Endpoint-preserving S curve. Zero amount is identity; pivot is fixed.
 inline double ApplyContrast(double x, double amount, double pivot)
 {
@@ -107,7 +113,7 @@ inline double ApplyHdrContrastAndGamma(double code, double white, double gamma, 
 	RequireRange(code, 0, 1);
 	RequireRange(white, 1, 10000);
 	RequireRange(gamma, 1, 4);
-	RequireRange(amount, -0.25, 0.25);
+	RequireRange(amount, -0.50, 0.50);
 	RequireRange(pivot, 0.2, 0.8);
 	if (!correct_gamma && amount == 0)
 		return code;

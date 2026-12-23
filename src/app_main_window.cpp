@@ -1,5 +1,6 @@
 // Creating the main window's controls and handling its messages.
 #include "app_state.h"
+#include "diagnostics.h"
 
 namespace app
 {
@@ -177,6 +178,28 @@ void CreateEditorIfNeeded()
 	effects::Attach(windows_effect_list, ToggleEffect, [](int, int) {});
 	effects::AttachHeading(corrections_heading, windows_effect_list, corrections_expanded, LayoutEditorControls);
 	effects::AttachHeading(effects_label, effect_list, effects_expanded, LayoutEditorControls);
+	dither_label = CreateChildControl(L"STATIC", L"Mode", SS_CENTERIMAGE, 0);
+	compare_label = CreateChildControl(L"STATIC", L"Compare with", SS_CENTERIMAGE, 0);
+	dither_mode = CreateChildControl(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, ID_DITHER_MODE);
+	dither_other = CreateChildControl(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, ID_DITHER_OTHER);
+	for (int i = 0; i < dither::MODE_COUNT; ++i)
+		for (auto control : { dither_mode, dither_other })
+			SendMessageW(control, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(dither::Label(i).c_str()));
+	dither_test = CreateChildControl(L"BUTTON", L"Test modes", WS_TABSTOP | BS_PUSHBUTTON, ID_DITHER_TEST);
+	dither_blind = CreateChildControl(L"BUTTON", L"Blind A/B", WS_TABSTOP | BS_PUSHBUTTON, ID_DITHER_BLIND);
+	output_depth = CreateChildControl(L"BUTTON", L"Output depth...", WS_TABSTOP | BS_PUSHBUTTON, ID_OUTPUT_DEPTH);
+	ui::SetHelpText(output_depth, L"NVIDIA bits per color");
+	dither_note = CreateChildControl(L"STATIC", L"", SS_OWNERDRAW, 0);
+	ui::SetHelpText(dither_mode, L"Monitor dithering");
+	ui::SetHelpText(dither_other, L"Compare with");
+	ui::SetHelpText(dither_test, L"Try supported modes");
+	ui::SetHelpText(dither_blind, L"Hide names and compare");
+	panel_mode = CreateChildControl(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, ID_PANEL_MODE);
+	for (const auto* name : { L"sRGB", L"Display P3", L"Adobe RGB" })
+		SendMessageW(panel_mode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
+	ui::SetHelpText(panel_mode, L"Monitor color mode");
+	virtual_hdr_setup = CreateChildControl(L"BUTTON", L"Virtual HDR Setup...", WS_TABSTOP | BS_PUSHBUTTON, ID_VIRTUAL_HDR_SETUP);
+	ui::SetHelpText(virtual_hdr_setup, L"Install or remove Virtual HDR");
 	clamp_mode = CreateChildControl(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, ID_CLAMP_MODE);
 	for (const auto* name : { L"Display report (EDID)", L"Display P3", L"Adobe RGB", L"sRGB", L"From ICC profile..." })
 		SendMessageW(clamp_mode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
@@ -197,11 +220,13 @@ void CreateEditorIfNeeded()
 	contrast_slider = CreateChildControl(TRACKBAR_CLASSW, L"", WS_TABSTOP | TBS_NOTICKS, ID_CONTRAST);
 	pivot_slider = CreateChildControl(TRACKBAR_CLASSW, L"", WS_TABSTOP | TBS_NOTICKS, ID_PIVOT);
 	white_slider = CreateChildControl(TRACKBAR_CLASSW, L"", WS_TABSTOP | TBS_NOTICKS, ID_WHITE);
-	SendMessageW(contrast_slider, TBM_SETRANGE, TRUE, MAKELPARAM(-25, 25));
+	SendMessageW(contrast_slider, TBM_SETRANGE, TRUE, MAKELPARAM(-50, 50));
 	SendMessageW(pivot_slider, TBM_SETRANGE, TRUE, MAKELPARAM(20, 80));
 	SendMessageW(pivot_slider, TBM_SETPOS, TRUE, pivot_position);
 	SendMessageW(white_slider, TBM_SETRANGE, TRUE, MAKELPARAM(80, 480));
 	SendMessageW(white_slider, TBM_SETPOS, TRUE, white_position);
+	ui::SliderColour(contrast_slider, ui::THEME_ACCENT);
+	ui::SliderColour(pivot_slider, ui::THEME_ACCENT);
 	ui::ConfigureSlider(contrast_slider, 0);
 	ui::ConfigureSlider(pivot_slider, 50);
 	ui::ConfigureSlider(white_slider, 200);
@@ -303,6 +328,13 @@ void CreateEditorIfNeeded()
 		CreateChildControl(L"BUTTON", L"Start minimized", WS_TABSTOP | BS_AUTOCHECKBOX, ID_START_MINIMIZED);
 	diagnostics_control =
 		CreateChildControl(L"BUTTON", L"Save diagnostic logs", WS_TABSTOP | BS_AUTOCHECKBOX, ID_SAVE_DIAGNOSTICS);
+	export_diagnostics_button = CreateChildControl(L"BUTTON", L"Export diagnostic report...", WS_TABSTOP | BS_PUSHBUTTON,
+		ID_EXPORT_DIAGNOSTICS);
+	ui::SetHelpText(export_diagnostics_button, L"Save a report to share");
+	display_tests_button = CreateChildControl(L"BUTTON", L"Display tests...", WS_TABSTOP | BS_PUSHBUTTON, ID_DISPLAY_TESTS);
+	ui::SetHelpText(display_tests_button, L"Compare brightness and gamma");
+	remote_button = CreateChildControl(L"BUTTON", L"Remote...", WS_TABSTOP | BS_PUSHBUTTON, ID_REMOTE);
+	ui::SetHelpText(remote_button, L"Pair a phone or laptop");
 	screenshot_settings_button =
 		CreateChildControl(L"BUTTON", L"Screenshots...", WS_TABSTOP | BS_PUSHBUTTON, ID_SCREENSHOT_SETTINGS);
 	ui::SetHelpText(screenshot_settings_button, L"Screenshot settings");
@@ -455,6 +487,23 @@ static void OnCreate(HWND hwnd)
 		CreateEditorIfNeeded();
 }
 
+static void DrawDitherStatus(const DRAWITEMSTRUCT& item)
+{
+	const int saved = SaveDC(item.hDC);
+	FillRect(item.hDC, &item.rcItem, ui::BackgroundBrush());
+	SelectObject(item.hDC, ui_font);
+	SetBkMode(item.hDC, TRANSPARENT);
+	SetTextColor(item.hDC, ui::THEME_TEXT);
+	wchar_t text[256] {};
+	GetWindowTextW(item.hwndItem, text, 256);
+	RECT area = item.rcItem;
+	RECT measured = area;
+	const int height = DrawTextW(item.hDC, text, -1, &measured, DT_CALCRECT | DT_NOPREFIX);
+	area.top += std::max(0L, (area.bottom - area.top - height) / 2);
+	DrawTextW(item.hDC, text, -1, &area, DT_NOPREFIX | DT_END_ELLIPSIS);
+	RestoreDC(item.hDC, saved);
+}
+
 static void DrawOrderHint(const DRAWITEMSTRUCT& item)
 {
 	HBRUSH brush = CreateSolidBrush(ui::THEME_SIDEBAR);
@@ -514,6 +563,8 @@ static void EditCreativeSlider(int effect, HWND slider, int& setting, int value,
 		enabled = true;
 		ui::MarkSliderAutoEnabled(slider);
 	}
+	if (effect == effect::ContrastCurves && slider != contrast_slider && slider != pivot_slider && value != setting)
+		CurrentPreset(preset_role::Look).current.LegacyToneOrder = false;
 	setting = value;
 	OnPresetEdited(preset_role::Look);
 }
@@ -857,6 +908,12 @@ static void ChangeGammaChoice(int id)
 
 static void ResetSelectedEffect()
 {
+	if (selected_effect == effect::Dithering) return ChangeDither(ID_RESET);
+	if (selected_effect == effect::HdrToSdr)
+	{
+		ChangePanelMode(0);
+		return;
+	}
 	if (selected_effect == effect::SrgbClamp)
 	{
 		ResetClamp();
@@ -880,6 +937,9 @@ static void ResetSelectedEffect()
 		CurrentPreset(preset_role::Look).current.Saturation = 100;
 	else if (selected_effect == effect::ContrastCurves)
 	{
+		auto& look = CurrentPreset(preset_role::Look).current;
+		look.LegacyToneOrder = false;
+		look.Adjustments.Shadows = look.Adjustments.Highlights = 0;
 		contrast_position = 0;
 		pivot_position = 50;
 		SendMessageW(contrast_slider, TBM_SETPOS, TRUE, 0);
@@ -895,11 +955,6 @@ static void ResetSelectedEffect()
 			adjustments.Midtone = 100;
 		else if (selected_effect == effect::Levels)
 			adjustments.Levels = defaults.Levels;
-		else if (selected_effect == effect::ShadowsHighlights)
-		{
-			adjustments.Shadows = 0;
-			adjustments.Highlights = 0;
-		}
 		else if (selected_effect == effect::SplitToning)
 		{
 			adjustments.ShadowWarmth = 0;
@@ -930,6 +985,27 @@ static void OnCommand(HWND hwnd, WPARAM w_param, LPARAM l_param)
 	const int notification = HIWORD(w_param);
 	switch (id)
 	{
+		case ID_OUTPUT_DEPTH:
+			if (notification == BN_CLICKED && !render_only) ChooseOutputDepth();
+			break;
+		case ID_DITHER_MODE:
+			if (notification == CBN_SELCHANGE) ChangeDither(id);
+			break;
+		case ID_DITHER_TEST:
+		case ID_DITHER_BLIND:
+			if (notification == BN_CLICKED) StartDitherTest(id == ID_DITHER_BLIND);
+			break;
+		case ID_VIRTUAL_HDR_SETUP:
+			if (notification == BN_CLICKED && !render_only)
+			{
+				const auto setup = app_settings::ExecutablePath().parent_path() / L"Virtual HDR Setup.exe";
+				if (reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd, L"open", setup.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+					MessageBoxW(hwnd, L"Keep Virtual HDR Setup.exe next to MonitorMage.exe.", L"Virtual HDR Setup", MB_ICONWARNING);
+			}
+			break;
+		case ID_PANEL_MODE:
+			if (notification == CBN_SELCHANGE) ChangePanelMode(static_cast<int>(SendMessageW(panel_mode, CB_GETCURSEL, 0, 0)));
+			break;
 		case ID_CLAMP_MODE:
 			if (notification == CBN_SELCHANGE) ChangeClampMode();
 			break;
@@ -969,6 +1045,21 @@ static void OnCommand(HWND hwnd, WPARAM w_param, LPARAM l_param)
 		case ID_SETTINGS_PAGE:
 			ToggleSettingsPage();
 			break;
+		case ID_DISPLAY_TESTS:
+			if (!render_only && notification == BN_CLICKED)
+			{
+				const auto exe = app_settings::ExecutablePath().parent_path() / L"MonitorMage Display Tests.exe";
+				const int index = SelectedSourceIndex();
+				const auto source = index >= 0 && static_cast<size_t>(index) < display_sources.size()
+					? display_sources[index].name : std::wstring {};
+				const auto args = L"--patterns " + source;
+				if (reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd, L"open", exe.c_str(), args.c_str(), nullptr, SW_SHOWNORMAL)) <= 32)
+					MessageBoxW(hwnd, L"Keep MonitorMage Display Tests.exe next to MonitorMage.exe.", L"Display tests", MB_ICONWARNING);
+			}
+			break;
+		case ID_REMOTE:
+			if (notification == BN_CLICKED && !render_only) OpenRemote();
+			break;
 		case ID_SCREENSHOT_SETTINGS:
 			ShowScreenshotSettings();
 			break;
@@ -988,6 +1079,10 @@ static void OnCommand(HWND hwnd, WPARAM w_param, LPARAM l_param)
 		case ID_START_MINIMIZED:
 			if (notification == BN_CLICKED)
 				ChangeStartMinimized();
+			break;
+		case ID_EXPORT_DIAGNOSTICS:
+			if (notification == BN_CLICKED)
+				ExportDiagnostics();
 			break;
 		case ID_SAVE_DIAGNOSTICS:
 			if (notification == BN_CLICKED)
@@ -1129,11 +1224,9 @@ static void OnHdrTimer(HWND hwnd)
 		if (corrections_requested) ScheduleDisplayRecovery(500, true);
 		RefreshInterface();
 	}
-	else if (now < hdr_deadline)
-	{
-		const auto remaining = hdr_deadline - now;
-		SetTimer(hwnd, TIMER_HDR, static_cast<UINT>(std::min<ULONGLONG>(600, remaining)), nullptr);
-	}
+	else if (now < hdr_deadline &&
+	         SetTimer(hwnd, TIMER_HDR, static_cast<UINT>(std::min<ULONGLONG>(600, hdr_deadline - now)), nullptr))
+		return;
 	else
 	{
 		hdr_pending = false;
@@ -1173,7 +1266,12 @@ static void OnForegroundTimer(HWND hwnd)
 	SyncColorMatrix(true);
 	ScheduleColorMatrixRecovery();
 	const bool fullscreen = IsFullscreenWindow(GetForegroundWindow());
-	if (corrections_requested && (fullscreen || foreground_fullscreen)) ScheduleDisplayRecovery(250, true);
+	// Switching directly between two fullscreen games can also reset the ramp.
+	static HWND previous_fullscreen = nullptr;
+	const auto current = fullscreen ? GetForegroundWindow() : nullptr;
+	if (corrections_requested && (fullscreen != foreground_fullscreen || current != previous_fullscreen))
+		ScheduleDisplayRecovery(250, true);
+	previous_fullscreen = current;
 	foreground_fullscreen = fullscreen;
 	if (corrections_requested && !power_suspended && !hdr_pending)
 	{
@@ -1262,6 +1360,15 @@ static void OnTimer(HWND hwnd, WPARAM timer)
 {
 	switch (timer)
 	{
+		case TIMER_DITHER_STATUS:
+			SampleDitherStatus();
+			break;
+		case TIMER_DITHER:
+			PollDitherTest(false);
+			break;
+		case TIMER_CLAMP_SAMPLE:
+			SampleClamp();
+			break;
 		case TIMER_PROFILE_STOP:
 			PollProfileStop();
 			break;
@@ -1335,19 +1442,48 @@ static void OnPowerEvent(HWND hwnd, WPARAM w_param)
 	}
 }
 
+static constexpr bool RestorationConfirmed(int primary, int night, matrix_effect::State matrix)
+{
+	return !night && (primary == 0 || primary == 10 || primary == 11) &&
+	       (matrix == matrix_effect::State::Off || matrix == matrix_effect::State::ExternalChange);
+}
+
+static_assert(RestorationConfirmed(10, 0, matrix_effect::State::ExternalChange));
+static_assert(RestorationConfirmed(11, 0, matrix_effect::State::Off));
+static_assert(!RestorationConfirmed(18, 0, matrix_effect::State::Off));
+static_assert(!RestorationConfirmed(0, 12, matrix_effect::State::Off));
+static_assert(!RestorationConfirmed(0, 0, matrix_effect::State::Failed));
+
+static void FinishDisplayRecovery()
+{
+	StopDithering();
+	if (!render_only) matrix_session.Stop();
+	const int night = night_outputs.Stop();
+	const int primary = live_session.Stop();
+	const auto matrix = render_only ? matrix_effect::State::Off : matrix_session.Finish();
+	diagnostics::Record("Exit restoration: primary=", primary, " night=", night, " matrix=", static_cast<int>(matrix));
+	if (RestorationConfirmed(primary, night, matrix)) return;
+	// The diagnostics ring disappears on exit. Keep a notice for the next editor session.
+	WritePrivateProfileStringW(L"Recovery", L"Unconfirmed", L"1", SettingsFilePath().c_str());
+	const auto folder = std::filesystem::path(SettingsFilePath()).parent_path() / L"reports";
+	std::error_code ec;
+	std::filesystem::create_directories(folder, ec);
+	std::ofstream(folder / L"restoration.log", std::ios::app) << "Exit primary=" << primary
+		<< " night=" << night << " matrix=" << static_cast<int>(matrix) << '\n';
+}
+
 static void OnDestroy(HWND hwnd)
 {
 	is_closing = true;
+	FinishDisplayRecovery();
 	KillTimer(hwnd, TIMER_TRAY_RETRY);
+	KillTimer(hwnd, TIMER_CLAMP_SAMPLE);
+	KillTimer(hwnd, TIMER_DITHER_STATUS);
 	KillTimer(hwnd, TIMER_PROFILE_STOP);
 	profile_stop_deadline = 0;
 	KillTimer(hwnd, TIMER_FULLSCREEN);
 	KillTimer(hwnd, TIMER_MATRIX_RECOVERY);
-	// Request matrix restoration before waiting on independent LUT helpers.
-	if (!render_only)
-		matrix_session.Stop();
 	KillTimer(hwnd, TIMER_NIGHT);
-	night_outputs.Stop();
 	curve_scratch.Reset();
 	KillTimer(hwnd, TIMER_COLOR_FILTER);
 	if (foreground_hook)
@@ -1363,7 +1499,8 @@ static void OnDestroy(HWND hwnd)
 	KillTimer(hwnd, TIMER_DISPLAY);
 	KillTimer(hwnd, TIMER_IDLE);
 	KillTimer(hwnd, TIMER_PRESET);
-	live_session.Stop();
+	control_ready = false;
+	CloseRemote();
 	StopScreenshots();
 	if (hotkey_registered)
 	{
@@ -1392,6 +1529,7 @@ static void OnDestroy(HWND hwnd)
 
 LRESULT CALLBACK MainWindowProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM l_param)
 {
+	if (message == WM_COPYDATA) return ControlMessage(reinterpret_cast<const COPYDATASTRUCT*>(l_param));
 	if (message == WM_ERASEBKGND || message == WM_PRINTCLIENT)
 	{
 		PaintMainWindowBackground(hwnd, reinterpret_cast<HDC>(w_param));
@@ -1439,6 +1577,11 @@ LRESULT CALLBACK MainWindowProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM 
 			}
 			break;
 		case WM_DRAWITEM:
+			if (dither_note && reinterpret_cast<DRAWITEMSTRUCT*>(l_param)->hwndItem == dither_note)
+			{
+				DrawDitherStatus(*reinterpret_cast<DRAWITEMSTRUCT*>(l_param));
+				return TRUE;
+			}
 			if (reinterpret_cast<DRAWITEMSTRUCT*>(l_param)->hwndItem == order_hint)
 			{
 				DrawOrderHint(*reinterpret_cast<DRAWITEMSTRUCT*>(l_param));
@@ -1469,6 +1612,7 @@ LRESULT CALLBACK MainWindowProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM 
 			}
 			return 0;
 		case WM_DISPLAYCHANGE:
+			PollDitherTest(true);
 			curve_scratch.Reset();
 			[[fallthrough]];
 		case WM_DEVICECHANGE:
@@ -1490,6 +1634,8 @@ LRESULT CALLBACK MainWindowProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM 
 				else SetTimer(hwnd, TIMER_DISPLAY, 500, nullptr);
 			}
 			return 0;
+		case dither::PREVIEW:
+			return PreviewDither(w_param, l_param);
 		case WM_TIMER:
 			OnTimer(hwnd, w_param);
 			return 0;
@@ -1519,6 +1665,7 @@ LRESULT CALLBACK MainWindowProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM 
 			}
 			return 0;
 		case WM_POWERBROADCAST:
+			if (w_param == PBT_APMSUSPEND) PollDitherTest(true);
 			OnPowerEvent(hwnd, w_param);
 			return TRUE;
 		case WM_CONTEXTMENU:
@@ -1529,9 +1676,19 @@ LRESULT CALLBACK MainWindowProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM 
 			}
 			break;
 		case WM_QUERYENDSESSION:
-			FlushPresetAutosave();
-			DisableLiveCorrections();
-			return TRUE;
+			// A different app can cancel shutdown. Keep corrections running until confirmed.
+			if (SaveSessionDrafts()) return TRUE;
+			live_message = L"Could not save your edits. Use Save as before signing out.";
+			live_error = true;
+			RefreshInterface();
+			return FALSE;
+		case WM_ENDSESSION:
+			if (w_param)
+			{
+				is_closing = true;
+				FinishDisplayRecovery();
+			}
+			return 0;
 		case MESSAGE_TRAY:
 			if (LOWORD(l_param) == NIN_SELECT || LOWORD(l_param) == NIN_KEYSELECT)
 				ShowEditor();
@@ -1555,13 +1712,25 @@ LRESULT CALLBACK MainWindowProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM 
 				EditorSync sync;
 				CreateEditorIfNeeded();
 				RefreshInterface();
+				if (!render_only && !is_closing)
+				{
+					const auto file = SettingsFilePath();
+					for (const auto key : { L"Unconfirmed", L"Drafts" })
+						if (GetPrivateProfileIntW(L"Recovery", key, 0, file.c_str()) &&
+						    WritePrivateProfileStringW(L"Recovery", key, nullptr, file.c_str()))
+							ui::Notice(hwnd, L"MonitorMage", key[0] == L'D'
+								? L"Your edits were saved as separate presets. Look for Recovered in the look or correction list."
+								: L"Windows could not confirm your colors were restored on exit. Check your display settings and reports/restoration.log.");
+				}
 			}
 			else
-				curve_scratch.Reset();
+			{
+				ReleaseCurveResources();
+			}
 			break;
 		case WM_SIZE:
 			if (w_param == SIZE_MINIMIZED)
-				curve_scratch.Reset();
+				ReleaseCurveResources();
 			if (editor_ready)
 				ui::ApplyWindowFrameTheme(hwnd);
 			return 0;

@@ -8,10 +8,17 @@ namespace unsaved
 {
 namespace
 {
+ui::Prompt UnsavedPrompt()
+{
+	return { L"Unsaved presets", L"Some presets have unsaved changes.\nReturn to save them, or exit and discard those edits.",
+	         L"Keep editing", L"Exit without saving" };
+}
+
 struct Check
 {
 	int action;
 	bool valid = true;
+	ui::Prompt* prompt = nullptr;
 };
 
 std::vector<WORD> DialogTemplate()
@@ -47,9 +54,16 @@ void LayoutDialog(HWND window)
 	SetPropW(window, L"UnsavedFont", font);
 	for (int id : { 100, IDNO, IDYES })
 		SendDlgItemMessageW(window, id, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
-	MoveWindow(GetDlgItem(window, 100), px(20), px(20), px(440), px(48), TRUE);
-	MoveWindow(GetDlgItem(window, IDNO), px(172), px(88), px(112), px(32), TRUE);
-	MoveWindow(GetDlgItem(window, IDYES), px(296), px(88), px(164), px(32), TRUE);
+	const auto combo = GetDlgItem(window, 101);
+	const int offset = combo ? 96 : 0;
+	if (combo)
+	{
+		SendMessageW(combo, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+		MoveWindow(combo, px(20), px(132), px(220), px(240), TRUE);
+	}
+	MoveWindow(GetDlgItem(window, 100), px(20), px(20), px(440), px(combo ? 106 : 60), TRUE);
+	MoveWindow(GetDlgItem(window, IDNO), px(GetDlgItem(window, IDYES) ? 172 : 348), px(88 + offset), px(112), px(32), TRUE);
+	MoveWindow(GetDlgItem(window, IDYES), px(296), px(88 + offset), px(164), px(32), TRUE);
 	ui::ApplyWindowFrameTheme(window);
 }
 
@@ -62,8 +76,14 @@ INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM w_param, LPARAM l_
 			SetWindowSubclass(window, ThemeSubclassProc, 1, 0);
 			LRESULT ignored = 0;
 			ui::HandleThemeMessage(window, WM_CREATE, 0, 0, ignored);
-			ui::FixedWindowSize(window, 480, 140);
-			SetWindowTextW(window, L"Unsaved presets");
+			auto check = reinterpret_cast<Check*>(l_param);
+			auto defaults = UnsavedPrompt();
+			const auto& prompt = check && check->prompt ? *check->prompt : defaults;
+			const bool choices = !prompt.choices.empty();
+			const int height_dip = choices ? 236 : 140;
+			SetWindowLongPtrW(window, DWLP_USER, l_param);
+			ui::FixedWindowSize(window, 480, height_dip);
+			SetWindowTextW(window, prompt.title);
 			const auto instance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(window, GWLP_HINSTANCE));
 			const auto child = [&](const wchar_t* cls, const wchar_t* text, DWORD style, int id)
 			{
@@ -72,13 +92,23 @@ INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM w_param, LPARAM l_
 				ui::ApplyControlTheme(control);
 				return control;
 			};
-			child(L"STATIC",
-			      L"Some presets have unsaved changes.\nReturn to save them, or exit and discard those edits.",
-			      SS_NOPREFIX, 100);
-			HWND keep = child(L"BUTTON", L"Keep editing", WS_TABSTOP | BS_DEFPUSHBUTTON, IDNO);
-			child(L"BUTTON", L"Exit without saving", WS_TABSTOP | BS_PUSHBUTTON, IDYES);
+			child(L"STATIC", prompt.message, SS_NOPREFIX, 100);
+			HWND keep = child(L"BUTTON", prompt.cancel, WS_TABSTOP | BS_DEFPUSHBUTTON, IDNO);
+			if (prompt.accept) child(L"BUTTON", prompt.accept, WS_TABSTOP | BS_PUSHBUTTON, IDYES);
+			if (choices)
+			{
+				auto combo = child(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 101);
+				for (auto label : prompt.choices)
+					SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+				SendMessageW(combo, CB_SETCURSEL, prompt.selected, 0);
+			}
+			if (prompt.timeout_ms && !SetTimer(window, 2, prompt.timeout_ms, nullptr))
+			{
+				EndDialog(window, IDNO);
+				return FALSE;
+			}
 			const UINT dpi = GetDpiForWindow(window);
-			RECT rect { 0, 0, MulDiv(480, dpi, 96), MulDiv(140, dpi, 96) };
+			RECT rect { 0, 0, MulDiv(480, dpi, 96), MulDiv(height_dip, dpi, 96) };
 			ui::AdjustThemedWindowRect(rect, dpi);
 			const int width = rect.right - rect.left, height = rect.bottom - rect.top;
 			RECT owner {};
@@ -93,7 +123,7 @@ INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM w_param, LPARAM l_
 			LayoutDialog(window);
 			SendMessageW(window, DM_SETDEFID, IDNO, 0);
 			SetFocus(keep);
-			if (auto check = reinterpret_cast<Check*>(l_param))
+			if (check && check->action)
 			{
 				SetWindowLongPtrW(window, DWLP_USER, l_param);
 				SetTimer(window, 1, 1500, nullptr);
@@ -111,6 +141,11 @@ INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM w_param, LPARAM l_
 		case WM_COMMAND:
 			if (LOWORD(w_param) == IDYES || LOWORD(w_param) == IDNO || LOWORD(w_param) == IDCANCEL)
 			{
+				if (LOWORD(w_param) == IDYES && GetDlgItem(window, 101))
+				{
+					auto check = reinterpret_cast<Check*>(GetWindowLongPtrW(window, DWLP_USER));
+					check->prompt->selected = static_cast<int>(SendDlgItemMessageW(window, 101, CB_GETCURSEL, 0, 0));
+				}
 				EndDialog(window, LOWORD(w_param) == IDYES ? IDYES : IDNO);
 				return TRUE;
 			}
@@ -119,6 +154,7 @@ INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM w_param, LPARAM l_
 			EndDialog(window, IDNO);
 			return TRUE;
 		case WM_TIMER:
+			if (w_param == 2) { EndDialog(window, IDNO); return TRUE; }
 			if (w_param == 1)
 			{
 				if (auto check = reinterpret_cast<Check*>(GetWindowLongPtrW(window, DWLP_USER)))
@@ -166,8 +202,19 @@ HWND PreviewDialog(HWND owner)
 	                                  owner, DialogProc, 0);
 }
 
+bool AskPrompt(HWND owner, ui::Prompt& prompt)
+{
+	Check state { 0, true, &prompt };
+	return RunDialog(owner, &state) == IDYES;
+}
+
 int SelfTest(HWND owner)
 {
+	ui::Prompt choice { L"Output depth", L"Choose", L"Cancel", L"Try", { L"8 bpc", L"10 bpc" }, 1 };
+	Check pick { IDYES, true, &choice };
+	if (RunDialog(owner, &pick) != IDYES || !pick.valid || choice.selected != 1) return 167;
+	ui::Prompt confirm { L"Keep?", L"Test", L"Revert", L"Keep", {}, 0, 40 };
+	if (ui::Ask(owner, confirm)) return 168;
 	for (int action : { IDNO, IDYES, IDCANCEL, -1, VK_RETURN, VK_ESCAPE })
 	{
 		Check check { action };
@@ -177,4 +224,9 @@ int SelfTest(HWND owner)
 	}
 	return 0;
 }
+}
+
+bool ui::Ask(HWND owner, Prompt& prompt)
+{
+	return unsaved::AskPrompt(owner, prompt);
 }

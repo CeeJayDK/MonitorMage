@@ -32,6 +32,7 @@ public:
 	            const std::array<int, 3>* monochrome = nullptr);
 	State CurrentState() const;
 	void Stop();
+	State Finish();
 	// GetMessage semantics, also waking once on an unexpected worker exit.
 	// No polling timer, extra thread or thread-pool wait is required.
 	int WaitForMessageOrWorkerExit(MSG&);

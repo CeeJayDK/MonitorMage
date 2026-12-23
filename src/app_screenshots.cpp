@@ -2,6 +2,7 @@
 // in separate files and run only on demand, on a temporary worker thread.
 #include "app_state.h"
 #include "screenshot.h"
+#include <shlobj.h>
 
 namespace app
 {
@@ -202,7 +203,7 @@ INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM w_param, LPARAM)
 				GetDlgItemTextW(window, ID_FOLDER, folder, static_cast<int>(std::size(folder)));
 				if (!*folder || !std::filesystem::path(folder).is_absolute())
 				{
-					SetDlgItemTextW(window, ID_NOTICE, L"Enter a full folder path, such as D:\\Pictures\\MonitorMage.");
+					SetDlgItemTextW(window, ID_NOTICE, L"Enter a full folder path, such as D:\\Pictures\\Monitor Mage.");
 					return TRUE;
 				}
 				const WORD shortcut = static_cast<WORD>(SendDlgItemMessageW(window, ID_KEY, HKM_GETHOTKEY, 0, 0));
@@ -251,7 +252,11 @@ INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM w_param, LPARAM)
 void InitializeScreenshots()
 {
 	const auto file = SettingsFilePath();
-	options.folder = std::filesystem::path(file).parent_path() / L"Screenshots";
+	const auto old_default = std::filesystem::path(file).parent_path() / L"Screenshots";
+	PWSTR pictures = nullptr;
+	const auto hr = SHGetKnownFolderPath(FOLDERID_Pictures, KF_FLAG_DONT_VERIFY, nullptr, &pictures);
+	const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> known_folder(pictures, CoTaskMemFree);
+	options.folder = SUCCEEDED(hr) && pictures ? std::filesystem::path(pictures) / L"Monitor Mage" : std::filesystem::path {};
 	options.corrections = GetPrivateProfileIntW(L"Screenshots", L"Corrections", 0, file.c_str()) != 0;
 	options.save_original = GetPrivateProfileIntW(L"Screenshots", L"Original", 0, file.c_str()) != 0;
 	options.sdr_copy = GetPrivateProfileIntW(L"Screenshots", L"SdrCopy", 1, file.c_str()) != 0;
@@ -259,7 +264,7 @@ void InitializeScreenshots()
 	wchar_t folder[32768] {};
 	GetPrivateProfileStringW(L"Screenshots", L"Folder", options.folder.c_str(), folder,
 	                         static_cast<DWORD>(std::size(folder)), file.c_str());
-	if (std::filesystem::path(folder).is_absolute())
+	if (std::filesystem::path(folder).is_absolute() && std::filesystem::path(folder) != old_default)
 		options.folder = folder;
 	const auto shortcut = static_cast<WORD>(GetPrivateProfileIntW(L"Screenshots", L"Shortcut", DEFAULT_SHORTCUT, file.c_str()));
 	if (!render_only)
@@ -276,10 +281,10 @@ void ShowScreenshotSettings()
 	DialogBoxIndirectParamW(app_instance, reinterpret_cast<const DLGTEMPLATE*>(words.data()), main_window, DialogProc, 0);
 }
 
-void TakeScreenshot()
+bool TakeScreenshot()
 {
 	if (render_only || worker.IsBusy())
-		return;
+		return false;
 	try
 	{
 		const auto index = SelectedSourceIndex();
@@ -290,8 +295,10 @@ void TakeScreenshot()
 		request.settings = CurrentSettings();
 		// Gamut compensation belongs to the physical panel, not the image file.
 		request.settings.SrgbClamp = false;
+		request.settings.Panel = hdr_to_sdr::Target::Off;
 		request.capture_sound = options.capture_sound;
 		if (!live_session.IsGamutActive()) request.settings.GamutExpansion = 0;
+		if (options.folder.empty()) throw std::runtime_error("Choose a folder in Screenshot settings");
 		request.folder = options.folder;
 		request.save_original = options.save_original;
 		request.sdr_copy = options.sdr_copy;
@@ -313,11 +320,13 @@ void TakeScreenshot()
 				request.matrix = matrix_color::MultiplyMatrices(request.matrix, matrix_color::MonochromeMatrix(look.Monochrome));
 		}
 		worker.Start(std::move(request), main_window, MESSAGE_SCREENSHOT_DONE);
+		return true;
 	}
 	catch (const std::exception& error)
 	{
 		const std::string text = error.what();
 		Notify(L"Screenshot not saved", std::wstring(text.begin(), text.end()), true);
+		return false;
 	}
 }
 

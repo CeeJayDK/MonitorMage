@@ -1,5 +1,6 @@
 // Loading, saving and choosing look and correction presets.
 #include "app_state.h"
+#include "diagnostics.h"
 
 namespace app
 {
@@ -170,6 +171,15 @@ bool PersistPresetChoices()
 	for (size_t i = 0; i < favorite_looks.size(); ++i)
 		text += L"Look" + std::to_wstring(i + 1) + L"=" + PortablePresetPath(favorite_looks[i], folder).wstring() + L"\r\n";
 	text += L"\r\n[Startup]\r\nMinimized=" + std::to_wstring(start_minimized) + L"\r\n";
+	// Preserve unread notices when a tray-only session saves preferences.
+	for (const auto key : { L"Unconfirmed", L"Drafts" })
+	{
+		if (GetPrivateProfileIntW(L"Recovery", key, 0, path.c_str()))
+		{
+			if (text.find(L"\r\n[Recovery]\r\n") == std::wstring::npos) text += L"\r\n[Recovery]\r\n";
+			text += std::wstring(key) + L"=1\r\n";
+		}
+	}
 	text += L"\r\n[Diagnostics]\r\nSaveLogs=" + std::to_wstring(save_diagnostics) + L"\r\n";
 	text += L"\r\n[NightLight]\r\nEnabled=" + std::to_wstring(night_config.Enabled) + L"\r\nScheduled=" +
 	        std::to_wstring(night_config.Scheduled) + L"\r\nStrength=" + std::to_wstring(night_config.Strength) +
@@ -352,7 +362,7 @@ void LoadPresetControls()
 	const auto& look = CurrentPreset(preset_role::Look).current;
 	const auto& correction = CurrentPreset(preset_role::Correction).current;
 	contrast_position = look.Contrast;
-	pivot_position = look.Pivot;
+	pivot_position = color::MirrorPivot(look.Contrast, look.Pivot);
 	contrast_enabled = look.ContrastEnabled;
 	hdr_fix_enabled = correction.HdrFix;
 	gamma_position = correction.Gamma == 22 ? 0 : 1;
@@ -597,8 +607,8 @@ void FlushPresetAutosave()
 	if (slider_dragging || (render_only && !preset_ui_test))
 		return;
 	for (int preset_role = preset_role::Look; preset_role < preset_role::Count; ++preset_role)
-		if (CurrentPreset(preset_role).CanAutosave(autosave_enabled))
-			SaveExistingPreset(preset_role);
+		if (CurrentPreset(preset_role).CanAutosave(autosave_enabled) && !SaveExistingPreset(preset_role))
+			diagnostics::Record("Autosave failed for preset role ", preset_role);
 }
 
 void OnPresetEdited(int preset_role)
@@ -609,7 +619,9 @@ void OnPresetEdited(int preset_role)
 	if (preset_role == preset_role::Look)
 	{
 		data.Contrast = contrast_position;
-		data.Pivot = pivot_position;
+		data.Pivot = color::MirrorPivot(contrast_position, pivot_position);
+		if (data.Adjustments.Shadows || data.Adjustments.Highlights)
+			data.Adjustments.ToneEnabled = contrast_enabled;
 		data.ContrastEnabled = contrast_enabled;
 	}
 	else
@@ -667,6 +679,47 @@ void PresetFileDialog(bool save_as)
 		ShowPresetError(error);
 	}
 	RefreshInterface();
+}
+
+// Save every dirty draft, including inactive looks and unnamed edits. Never
+// overwrite an original or mark the draft saved if Windows cancels logoff.
+bool SaveSessionDrafts()
+{
+	try
+	{
+		FlushPresetAutosave();
+		SYSTEMTIME now {};
+		GetLocalTime(&now);
+		wchar_t stamp[80] {};
+		swprintf_s(stamp, L"Recovered %04u-%02u-%02u %02u-%02u-%02u ", now.wYear, now.wMonth, now.wDay,
+		           now.wHour, now.wMinute, now.wSecond);
+		unsigned copies = 0;
+		for (int role = 0; role < preset_role::Count; ++role)
+			for (const auto& entry : preset_library[role])
+			{
+				if (!entry.IsDirty()) continue;
+				const auto folder = PresetFolder(role);
+				std::filesystem::create_directories(folder);
+				const auto label = entry.path.empty() ? std::wstring(L"Unsaved") : entry.path.stem().wstring();
+				auto base = std::wstring(stamp) + label.substr(0, 60);
+				auto path = folder / (base + L".lutpreset");
+				for (int i = 2; std::filesystem::exists(path); ++i)
+					path = folder / (base + L" (" + std::to_wstring(i) + L").lutpreset");
+				presets::Write(path, entry.current, false);
+				++copies;
+			}
+		if (copies)
+		{
+			diagnostics::Record("Shutdown saved recovery copies=", copies);
+			WritePrivateProfileStringW(L"Recovery", L"Drafts", L"1", SettingsFilePath().c_str());
+		}
+		return true;
+	}
+	catch (const std::exception& error)
+	{
+		diagnostics::Record("Shutdown draft recovery failed: ", error.what());
+		return false;
+	}
 }
 
 bool ConfirmExit()

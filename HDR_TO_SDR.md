@@ -1,11 +1,33 @@
 # HDR input on an SDR panel
 
-This is an offline experiment. It targets an SDR panel that accepts full-range
+The experimental HDR to SDR correction targets an SDR panel that accepts full-range
 RGB with HDR10 signalling and displays the numbers as ordinary SDR. It cannot
 make a game offer HDR. It would produce the wrong brightness on a TV that
 actually interprets the signal as HDR.
 
-## Prepare two profiles for inspection
+## Live correction
+
+1. Select the SDR panel in a single-display or extended desktop setup.
+2. Choose Corrections > HDR to SDR and match the monitor's picture mode.
+3. Enable the correction with Windows HDR on. Disable it before changing
+   the monitor to a mode that handles HDR itself.
+
+The sRGB setting uses the matrix and curve from the Samsung B test.
+Display P3 uses D65 P3 primaries and the sRGB transfer curve. Adobe RGB
+uses its own primaries and a 563/256 power law. MonitorMage uses Windows
+SDR white as the reference and maps each PQ channel after creative curves.
+All three targets use 4,096 entries per channel. The correction stays out
+of portable looks and screenshots. The existing profile recovery helper
+handles exit and loss of the editor. An existing HDR profile blocks activation unless the current user has
+one of the two verified Samsung Profile B files on a recognized Virtual HDR
+connection. The check uses the complete ICC file's SHA-256 digest. The
+temporary profile replaces the active transform and uses sRGB as its base.
+The guardian restores the previous selection and leaves the original file
+installed. To check recognition without activating a profile, run
+`MonitorMageMhcTests.exe --check-virtual-hdr <display-name>` with the
+Windows source name from the diagnostic report.
+
+## Prepare two profiles for offline inspection
 
 1. Build the project with `build.cmd`.
 2. Locate an RGB display profile with XYZ primaries and no MHC2 tag.

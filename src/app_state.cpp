@@ -38,7 +38,8 @@ int ProcessingOrderIndex(int effect)
 std::vector<int> CreativeOrder()
 {
 	auto result = effect_order;
-	result.erase(std::remove(result.begin(), result.end(), 1), result.end());
+	for (int hidden : { effect::HdrGamma, effect::ShadowsHighlights })
+		result.erase(std::remove(result.begin(), result.end(), hidden), result.end());
 	result.push_back(effect::Saturation);
 	result.push_back(effect::ChannelMixer);
 	result.push_back(effect::GamutExpansion);
@@ -48,7 +49,7 @@ std::vector<int> CreativeOrder()
 HWND EffectListForRole(int effect)
 {
 	return (effect == effect::ColorFilters || effect == effect::NightLight) ? windows_effect_list
-	       : (effect == effect::HdrGamma || effect == effect::SrgbClamp)      ? correction_list
+	       : (effect == effect::HdrGamma || effect == effect::SrgbClamp || effect == effect::HdrToSdr || effect == effect::Dithering)      ? correction_list
 	                                                                        : effect_list;
 }
 
@@ -58,6 +59,9 @@ int EffectListRow(int effect)
 		return effect - effect::FirstWindows;
 	if (effect == effect::HdrGamma)
 		return 0;
+	if (effect == effect::Dithering) return 3;
+	if (effect == effect::HdrToSdr)
+		return 2;
 	if (effect == effect::SrgbClamp)
 		return 1;
 	const auto order = CreativeOrder();
@@ -132,7 +136,7 @@ double ContrastAmount()
 
 double ContrastPivot()
 {
-	return pivot_position / 100.0;
+	return color::MirrorPivot(contrast_position, pivot_position) / 100.0;
 }
 
 double HdrGamma()

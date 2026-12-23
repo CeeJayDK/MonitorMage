@@ -370,6 +370,30 @@ int main()
 		auto clone = hdr;
 		clone.identity += L"Samsung-device:0:0\n";
 		Check(!live::SameDisplays(hdr, clone), "A changed clone group must not be confused with a simple mode switch");
+		live::VirtualHdrTransition transition;
+		auto virtual_output = hdr;
+		auto desktop = next_sdr;
+		virtual_output.virtual_hdr = desktop.virtual_hdr = true;
+		desktop.safe = true;
+		transition.Observe(desktop, true);
+		Check(!transition.Consume(desktop), "Cold SDR startup must preserve calibration");
+		transition.Observe(hdr, true);
+		transition.Observe(desktop, true);
+		Check(!transition.Consume(desktop), "Native HDR must not arm SDR recovery");
+		transition.Observe(virtual_output, true);
+		transition.Observe(desktop, true);
+		transition.Observe(desktop, true);
+		Check(transition.Consume(desktop) && !transition.Consume(desktop), "Recover once per Virtual HDR exit");
+		transition.Observe(virtual_output, true);
+		transition.Observe(desktop, false);
+		Check(!transition.Consume(desktop), "Respect master power");
+		transition.Observe(virtual_output, true);
+		transition.Observe(desktop, true);
+		transition.Observe(virtual_output, true);
+		Check(!transition.Consume(desktop), "Cancel stale recovery on return to HDR");
+		transition.Observe(clone, true);
+		transition.Observe(desktop, true);
+		Check(!transition.Consume(desktop), "Do not recover from a clone group");
 		// Anchors observed in the verified LG HDR path, allowing one WORD of rounding.
 		Check(std::abs(static_cast<int>(gamma_only[0][64]) - 15286) <= 1,
 		      "Live HDR curve must match verified shadow anchor");

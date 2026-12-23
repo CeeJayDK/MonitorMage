@@ -136,6 +136,7 @@ inline double SampleSpline(const std::vector<double>& points, double x)
 		if (i == 0 || i == points.size() - 1)
 		{
 			const double edge = delta(i == 0 ? 0 : points.size() - 2);
+			if (edge <= 0) return 0.0;
 			const double next = delta(i == 0 ? 1 : points.size() - 3);
 			return std::clamp((3 * edge - next) / 2, 0.0, 3 * edge);
 		}

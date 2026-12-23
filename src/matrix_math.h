@@ -64,6 +64,14 @@ inline Matrix MultiplyMatrices(const Matrix& first, const Matrix& second)
 	return result;
 }
 
+inline bool Finite(const Matrix& matrix)
+{
+	for (const auto& row : matrix)
+		for (float value : row)
+			if (!std::isfinite(value)) return false;
+	return true;
+}
+
 inline float MaxDifference(const Matrix& a, const Matrix& b)
 {
 	float worst = 0;
@@ -95,6 +103,7 @@ inline Restoration RestoreBaseline(Api& api, const Matrix& baseline, const Matri
 {
 	Matrix current {};
 	const bool known = api.Read(current);
+	if (!Finite(current)) return Restoration::Failed;
 	if (known && MaxDifference(current, baseline) < 1e-5f)
 		return Restoration::Restored;
 	if (known && MaxDifference(current, ours) > 1e-5f)

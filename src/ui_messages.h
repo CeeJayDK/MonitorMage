@@ -17,6 +17,13 @@ inline std::wstring FriendlyError(std::string_view detail)
 		const wchar_t* text;
 	};
 	static constexpr Message MESSAGES[] = {
+		{ "HDR to SDR needs Windows SDR white between 80 and 1000 nits.",
+		  L"HDR to SDR is paused. Adjust SDR content brightness in Windows HDR settings." },
+		{ "Cannot monitor the HDR change. Try again.", L"Windows could not start the HDR switch. Try again." },
+		{ "HDR to SDR needs a full-range RGB HDR10 signal.",
+		  L"Turn on Windows HDR and choose full-range RGB in your graphics settings." },
+		{ "HDR to SDR is paused because this display already has an HDR profile.",
+		  L"HDR to SDR is paused. This screen already has an HDR color profile." },
 		{ "Driver rejected the correction",
 		  L"The display driver could not apply these settings. Try a smaller adjustment." },
 		{ "Cannot verify the requested correction",

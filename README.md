@@ -10,9 +10,9 @@ to inject shaders into games. My aim is to keep it small and efficient.
 
 **[Download Beta 2](https://github.com/CeeJayDK/MonitorMage/releases/tag/v0.133.1-beta.2)**
 · [Report a problem](https://github.com/CeeJayDK/MonitorMage/issues)
-· [Step-by-step guide](BETA_README.txt)
+· [Step-by-step guide](https://github.com/CeeJayDK/MonitorMage/blob/v0.133.1-beta.2/BETA_README.txt)
 
-This is **Beta 2**. I would appreciate feedback, especially from people using
+The public download is **Beta 2**. [See what changed in the development build](#development-build). I would appreciate feedback, especially from people using
 different graphics cards, displays and games.
 
 <img src="docs/screenshots/curves.png" alt="MonitorMage editor with Custom curves and separate RGB lines" width="960">
@@ -125,7 +125,7 @@ if the main app crashes. You only need to start MonitorMage.exe once.
 - Import and export support **1D LUTs**, which describe separate RGB curves.
   The graph and LUT export show the separate RGB curves, not matrix effects.
 
-Hardware testing is ongoing. The [test checklist](BETA_CHECKLIST.txt) has short
+Hardware testing is ongoing. The [test checklist](https://github.com/CeeJayDK/MonitorMage/blob/v0.133.1-beta.2/BETA_CHECKLIST.txt) has short
 checks you can try. If something goes wrong, [open an issue](https://github.com/CeeJayDK/MonitorMage/issues)
 with what you did, what happened, the app version, Windows version, graphics
 card and display setup. Please read any diagnostic report before sharing it;
@@ -135,7 +135,7 @@ it can contain display details and program names. Reports are not uploaded autom
 
 Press **Ctrl+Shift+Print Screen** or choose **Take screenshot** from the tray
 menu. On an HDR display, MonitorMage can save both an HDR PNG and an SDR copy
-for sharing. See the [screenshot guide](SCREENSHOTS.txt) for the settings.
+for sharing. See the [screenshot guide](https://github.com/CeeJayDK/MonitorMage/blob/v0.133.1-beta.2/SCREENSHOTS.txt) for the settings.
 
 ## Experimental gamut expansion
 
@@ -146,7 +146,7 @@ and try **25%**. Release the slider to apply the change.
 
 This first version affects all content on that display, pauses in SDR, and
 needs a compatible driver and display color profile outside clone mode.
-See the [short guide](GAMUT_EXPANSION.txt) for its current limits.
+See the [short guide](https://github.com/CeeJayDK/MonitorMage/blob/v0.133.1-beta.2/GAMUT_EXPANSION.txt) for its current limits.
 
 ## Automatic recovery
 
@@ -155,7 +155,7 @@ transitions. If a display is temporarily unavailable, master power stays request
 and the look waits for that display. A rejected adjustment can be followed by a
 valid edit without toggling power.
 
-See [the short checklist](RECOVERY_TESTS.txt) to try these transitions on your setup.
+See [the short checklist](https://github.com/CeeJayDK/MonitorMage/blob/v0.133.1-beta.2/RECOVERY_TESTS.txt) to try these transitions on your setup.
 
 ## Effects sidebar
 
@@ -171,6 +171,18 @@ natural on a wide-gamut display in SDR mode. Choose the display, then use its
 reported gamut, a manual gamut, or a matrix ICC profile. Its settings stay with
 that display, outside shared looks. It currently needs a single display or
 Extend mode and pauses in HDR. Physical display comparisons are still needed.
+
+## Development build
+
+The source here is **0.156.0**. The download above still gives you Beta 2.
+Here are some of the changes I’m testing since that release.
+
+- Pin favorite looks in the tray menu and change looks without opening the editor.
+- Adjust contrast, pivot, shadows and highlights together in **Contrast curves**.
+- Try [keyboard shortcuts, commands and the optional browser remote](CONTROLS.txt).
+- Compare gradients in **MonitorMage Display Tests** and try dithering on supported NVIDIA displays.
+- Read the [Virtual HDR guide](VIRTUAL_HDR.txt) before changing display settings. It includes steps to undo the changes.
+- Save [screenshots](SCREENSHOTS.txt) in **Pictures > Monitor Mage** by default.
 
 ## Build from source
 
@@ -188,7 +200,8 @@ for the SDR gamma research behind that work. I used
 and [novideo_srgb](https://github.com/ledoge/novideo_srgb) and
 [msovideo_srgb](https://github.com/guzenco/msovideo_srgb) as references for gamut clamping.
 
-MonitorMage's screenshot code uses [fpng](https://github.com/richgel999/fpng),
+MonitorMage saves SDR and HDR screenshots with [fpnge](https://github.com/veluca93/fpnge)
+at level 4 on supported CPUs. For compatibility it also includes [fpng](https://github.com/richgel999/fpng),
 [stb_image_write](https://github.com/nothings/stb), and the
 [HDR PNG writer from ReShade](https://github.com/crosire/reshade/blob/main/deps/stb_image/stb_image_write_hdr_png.h),
 including an HDR color profile contributed by ledoge. The source tree also

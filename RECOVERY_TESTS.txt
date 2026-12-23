@@ -7,9 +7,11 @@ seconds to settle and check whether your colors return on their own.
 1. If your display supports HDR, turn Windows HDR off and back on.
    Gamut expansion should pause in SDR and return in HDR when supported.
 2. If you have more than one display, switch between your usual layout
-   and a single screen, then switch back. If the selected display is
-   disconnected, MonitorMage waits for it. You can select a different
-   screen below the graph if you want to adjust it instead.
+   and a single screen, then switch back. Select an SDR monitor in Extend mode.
+   Disconnect it, leaving only an HDR TV. Check the TV name, HDR label,
+   tray sun and the TV's own corrections. Reconnect the monitor and check
+   the selection returns to it. Repeat with master power off. If several
+   unrelated displays remain, choose one below the graph.
 3. Put your PC to sleep and wake it. The saved look should return.
 4. If you play games that change display mode, enter fullscreen, switch
    away and back with Alt+Tab, then leave the game. Compare the game and

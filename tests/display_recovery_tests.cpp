@@ -37,6 +37,15 @@ int main()
 		Check(display_recovery::MatchOutput({ samsung, lg }, clone) == 1, "Split clone should prefer the HDR display");
 		Check(display_recovery::MatchOutput({ other, lg }, lg) == 1, "A reused source name must not steal the look");
 		Check(display_recovery::MatchOutput({ other }, lg) == -1, "Disconnected target must not apply to an unrelated screen");
+		auto renumbered_tv = lg;
+		renumbered_tv.name = samsung.name;
+		Check(display_recovery::SelectOutput({ renumbered_tv }, samsung) == 0, "Follow the only remaining HDR TV");
+		Check(display_recovery::SelectOutput({ samsung }, renumbered_tv) == 0, "Follow the only remaining SDR monitor");
+		Check(display_recovery::SelectOutput({ lg, samsung }, samsung) == 1, "Restore the preferred monitor when it returns");
+		Check(display_recovery::SelectOutput({ lg, other }, samsung) == -1, "Do not guess between unrelated screens");
+		Check(display_recovery::SelectOutput({ clone }, other) == -1, "Do not guess on an unrelated clone group");
+		Check(display_recovery::SelectOutput({ live::Output {} }, samsung) == -1, "Ignore unidentified transient paths");
+		Check(display_recovery::SelectOutput({}, samsung) == -1, "Wait when every monitor disconnects");
 		Check(display_recovery::MatchOutput({}, lg) == -1, "No displays must leave recovery waiting");
 		Check(display_recovery::MatchOutput({ lg }, lg) == 0, "Returning target must be found again");
 		auto sdr_lg = lg; sdr_lg.hdr = false; sdr_lg.identity = L"LG:0:0\n";

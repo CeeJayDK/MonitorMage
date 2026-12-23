@@ -64,6 +64,17 @@ int main(int argc, char** argv)
 			expanded.GamutEnabled = false;
 			Check(presets::Decode(presets::Encode(expanded)) == expanded, "Disabled gamut strength must round-trip");
 		}
+		auto combined = look;
+		combined.Adjustments.Shadows = -25;
+		combined.Adjustments.Highlights = 25;
+		for (int strength : { -50, 0, 50 })
+		{
+			combined.Contrast = strength;
+			Check(presets::Decode(presets::Encode(combined)) == combined, "Combined contrast round trip");
+		}
+		combined.Contrast = 20;
+		combined.LegacyToneOrder = true;
+		Check(presets::Decode(presets::Encode(combined)) == combined, "Preserve old tone order");
 		auto toned = look;
 		Check(!presets::Decode(look_text).Adjustments.SplitEnabled, "Older looks must keep split toning off");
 		toned.Adjustments.ShadowWarmth = -25;

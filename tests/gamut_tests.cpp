@@ -24,15 +24,17 @@ int main()
 	try
 	{
 		const auto srgb = gamut::RgbToXyz(gamut::SRGB);
-		for (const auto& panel : { gamut::SRGB, gamut::DISPLAY_P3 })
+		for (const auto target : { hdr_to_sdr::Target::Srgb, hdr_to_sdr::Target::DisplayP3, hdr_to_sdr::Target::AdobeRgb })
 		{
 			const auto wire = gamut::Inverse(gamut::RgbToXyz(gamut::BT2020));
-			const auto compensation = hdr_to_sdr::PanelCompensation(panel);
+			const auto panel = target == hdr_to_sdr::Target::Srgb ? gamut::SRGB :
+			                   target == hdr_to_sdr::Target::DisplayP3 ? gamut::DISPLAY_P3 : clamp::ADOBE_RGB;
+			const auto compensation = hdr_to_sdr::PanelMatrix(target);
 			const auto combined = gamut::Multiply(wire, gamut::Multiply(compensation, gamut::RgbToXyz(panel)));
 			for (size_t c = 0; c < 3; ++c)
 				Near(combined[c], gamut::IDENTITY[c]);
 		}
-		for (auto encoding : { hdr_to_sdr::Encoding::Srgb, hdr_to_sdr::Encoding::Gamma22, hdr_to_sdr::Encoding::Gamma24 })
+		for (auto encoding : { hdr_to_sdr::Encoding::Srgb, hdr_to_sdr::Encoding::Gamma22, hdr_to_sdr::Encoding::Gamma24, hdr_to_sdr::Encoding::AdobeRgb })
 		{
 			const auto channels = hdr_to_sdr::Curves(203, encoding);
 			Check(channels[0] == channels[1] && channels[0] == channels[2], "Neutral axis tinted");
@@ -126,6 +128,18 @@ int main()
 			mhc::WriteFixed(baseline, 192 + i * 20, .5);
 		}
 		const auto profile = mhc::Build(baseline, gamut::IDENTITY, .01, 1000.0, 200.0);
+		const std::wstring name = L"MonitorMage - U28E590 DP [Virtual HDR] - HDR to SDR";
+		for (const auto version : { 2, 4 })
+		{
+			auto source = baseline;
+			source[8] = static_cast<std::uint8_t>(version);
+			const auto tagged = mhc::ReadTags(mhc::Build(source, gamut::IDENTITY, .01, 1000., 200., nullptr, name));
+			const auto desc = std::find_if(tagged.begin(), tagged.end(), [](const auto& t) { return t.signature == 0x64657363; });
+			Check(desc != tagged.end(), "Missing profile description");
+			Check(mhc::Read32(desc->data, 0) == (version == 2 ? 0x64657363u : 0x6d6c7563u), "Wrong ICC name type");
+			for (size_t i = 0; i < name.size(); ++i)
+				Check(desc->data.at(version == 2 ? 12 + i : 29 + i * 2) == name[i], "Wrong display label");
+		}
 		const auto original_tags = mhc::ReadTags(baseline), modified_tags = mhc::ReadTags(profile);
 		for (const auto& original : original_tags)
 		{

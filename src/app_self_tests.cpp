@@ -336,6 +336,18 @@ int RunPresetUiTest()
 			return 308;
 		if (live_session.IsActive())
 			return 21;
+		autosave_enabled = false;
+		auto& draft = CurrentPreset(preset_role::Look);
+		const auto original = draft.saved;
+		draft.current.Contrast = original.Contrast == 42 ? 41 : 42;
+		if (!SendMessageW(main_window, WM_QUERYENDSESSION, 0, ENDSESSION_LOGOFF) || !draft.IsDirty())
+			return 340;
+		SendMessageW(main_window, WM_ENDSESSION, FALSE, ENDSESSION_LOGOFF);
+		bool recovered = false;
+		for (const auto& file : std::filesystem::directory_iterator(PresetFolder(preset_role::Look)))
+			if (file.path().filename().wstring().find(L"Recovered ") == 0 &&
+			    presets::Read(file.path()) == draft.current) recovered = true;
+		if (!recovered || draft.saved != original || !draft.IsDirty()) return 341;
 		return 0;
 	}
 	catch (...)
@@ -606,6 +618,7 @@ int RunEffectUiTest()
 		// scrolling, and that each toggle selects its effect's controls.
 		for (int effect = effect::ContrastCurves; effect < effect::FirstWindows; ++effect)
 		{
+			if (effect == effect::ShadowsHighlights) continue;
 			const auto enabled = [&]()
 			{
 				return effect == effect::ContrastCurves ? contrast_enabled
@@ -764,14 +777,14 @@ int RunEffectUiTest()
 			return 147;
 		for (int effect :
 		     { effect::ContrastCurves, effect::HdrGamma, effect::ColorBalance, effect::MidtoneGamma, effect::Levels,
-		       effect::ShadowsHighlights, effect::SplitToning, effect::NightLight, effect::Saturation, effect::ChannelMixer })
+		       effect::SplitToning, effect::NightLight, effect::Saturation, effect::ChannelMixer })
 		{
 			selected_effect = effect;
 			RefreshInterface();
 			const auto fields = SliderParameters();
 			std::vector<HWND> sliders;
 			if (effect == effect::ContrastCurves)
-				sliders = { contrast_slider, pivot_slider };
+				sliders = { contrast_slider, pivot_slider, adjustment_sliders[0], adjustment_sliders[1] };
 			else if (effect == effect::HdrGamma)
 			{
 				// Windows HDR turns this slider off, so there is nothing to reset.
@@ -797,7 +810,7 @@ int RunEffectUiTest()
 				for (size_t i = 0; i < fields.size(); ++i)
 					if (*fields[i].value != (slider == adjustment_sliders[i] ? baseline : previous_values[i]))
 						return 267;
-				if (effect == effect::ContrastCurves &&
+				if ((slider == contrast_slider || slider == pivot_slider) &&
 				    (slider == contrast_slider ? contrast_position : pivot_position) != baseline)
 					return 268;
 				if (effect == effect::HdrGamma && white_position != baseline)
@@ -819,6 +832,21 @@ int RunEffectUiTest()
 					return 277;
 			}
 		}
+		choose(effect::ContrastCurves);
+		edit(0, -25);
+		edit(1, 25);
+		const auto combined = CurrentSettings();
+		const auto stage = std::find(combined.Order.begin(), combined.Order.end(), effect::ContrastCurves);
+		if (stage == combined.Order.end() || stage + 1 == combined.Order.end() || stage[1] != effect::ShadowsHighlights ||
+		    combined.Adjustments.Shadows != -25 || combined.Adjustments.Highlights != 25)
+			return 307;
+		click(effect::ContrastCurves);
+		if (CurrentSettings().Adjustments.ToneEnabled || contrast_enabled)
+			return 308;
+		SendMessageW(reset_button, BM_CLICK, 0, 0);
+		if (contrast_enabled || CurrentSettings().Adjustments.Shadows || CurrentSettings().Adjustments.Highlights)
+			return 309;
+		click(effect::ContrastCurves);
 		return live_session.IsActive() || corrections_requested ? 82 : 0;
 	}
 	catch (...)
@@ -847,7 +875,7 @@ static int RunTabUiTest()
 	int result = 0;
 	for (int page = 0; page <= effect::ChannelMixer && !result; ++page)
 	{
-		if (page == effect::NightLight) continue;
+		if (page == effect::NightLight || page == effect::ShadowsHighlights) continue;
 		settings_page = page == effect::ColorFilters;
 		selected_effect = settings_page ? 0 : page;
 		RefreshInterface();
@@ -881,7 +909,7 @@ static int RunTabUiTest()
 			result = 180;
 			break;
 		}
-		const auto first_input = settings_page                               ? screenshot_settings_button
+		const auto first_input = settings_page                               ? remote_button
 		                         : selected_effect == effect::ContrastCurves ? contrast_slider
 		                         : selected_effect == effect::HdrGamma ? (IsWindowEnabled(white_slider) ? white_slider
 		                                                                  : gamma_position == 0         ? gamma_choice
@@ -996,7 +1024,8 @@ static bool PartialGraphMatchesFull()
 	GdiFlush();
 	const auto full_bytes = last_graph_paint_bytes;
 	bool okay = true;
-	for (int stage = 0; stage < 3; ++stage)
+	const auto old_effect = selected_effect;
+	for (int stage = 0; stage < 6; ++stage)
 	{
 		ValidateRect(curve_canvas, nullptr);
 		if (stage == 0)
@@ -1005,6 +1034,10 @@ static bool PartialGraphMatchesFull()
 			contrast_enabled = true;
 			CurrentPreset(preset_role::Look).current.Contrast = 15;
 			CurrentPreset(preset_role::Look).current.ContrastEnabled = true;
+		}
+		else if (stage >= 3)
+		{
+			selected_effect = stage == 3 ? effect::ColorBalance : stage == 4 ? effect::Dithering : old_effect;
 		}
 		else
 		{
@@ -1033,6 +1066,25 @@ static bool PartialGraphMatchesFull()
 			okay = false;
 		RestoreDC(dc, saved);
 		DeleteObject(dirty);
+		if (stage == 4)
+		{
+			const auto plot = CurvePlotRect(curve_canvas);
+			unsigned previous_peak = 0;
+			for (int row = 0; row < 3; ++row)
+			{
+				const int y = plot.top + (plot.bottom - plot.top) * (2 * row + 1) / 6;
+				unsigned gray = 0;
+				for (int x = plot.left; x < plot.right; ++x)
+				{
+					const auto rgb = pixels[y * bounds.right + x] & 0xffffffu;
+					if (rgb != (rgb & 255) * 0x010101u || (rgb & 255) < gray) okay = false;
+					gray = rgb & 255;
+				}
+				if (gray <= previous_peak) okay = false;
+				previous_peak = gray;
+			}
+			if (previous_peak != 255) okay = false;
+		}
 		std::vector<uint32_t> partial(pixels, pixels + count);
 		SendMessageW(curve_canvas, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
 		GdiFlush();
@@ -1108,17 +1160,20 @@ static int TestHelpTexts()
 {
 	for (HWND control : { preset_choice,    autosave_control, source_choice,          font_choice,
 	                      shortcut_control, shortcut_button,  startup_control,        open_preset_button,
-	                      bypass_button,    filter_choice,    filter_settings_button, saturation_report_button,
+	                      bypass_button,    filter_choice,    filter_settings_button, saturation_report_button, display_tests_button, export_diagnostics_button,
 	                      contrast_slider,  pivot_slider,     white_slider,           gamma_choice,
 	                      gamma_other,      hdr_fix_control,  curve_channel,          import_button,
 	                      export_1d_button, clamp_mode, clamp_import })
 		if (!*ui::HelpTextForRegion(control) || wcslen(ui::HelpTextForRegion(control)) > 48)
 			return 233;
 	for (int effect = effect::ContrastCurves; effect < effect::Saturation; ++effect)
+	{
+		if (effect == effect::ShadowsHighlights) continue;
 		if (!*ui::HelpTextForRegion(EffectListForRole(effect), effect + 1) ||
 		    wcslen(ui::HelpTextForRegion(EffectListForRole(effect), effect + 1)) > 48 ||
 		    !*ui::HelpTextForRegion(EffectListForRole(effect), 100 + effect))
 			return 234;
+	}
 	return 0;
 }
 
@@ -1212,7 +1267,7 @@ static int TestMatrixEffects()
 	selected_effect = effect::Saturation;
 	settings_page = false;
 	RefreshInterface();
-	if (EffectListForRole(effect::Saturation) != effect_list || EffectListRow(effect::Saturation) != 8 ||
+	if (EffectListForRole(effect::Saturation) != effect_list || EffectListRow(effect::Saturation) != 7 ||
 	    !*ui::HelpTextForRegion(effect_list, effect::Saturation + 1) || SliderParameters().size() != 1)
 		return 247;
 	if (!(GetWindowLongPtrW(preset_choice, GWL_STYLE) & WS_VISIBLE) ||
@@ -1237,7 +1292,7 @@ static int TestMatrixEffects()
 		return 251;
 	selected_effect = effect::ChannelMixer;
 	RefreshInterface();
-	if (SliderParameters().size() != 3 || EffectListRow(effect::ChannelMixer) != 9)
+	if (SliderParameters().size() != 3 || EffectListRow(effect::ChannelMixer) != 8)
 		return 288;
 	SendMessageW(main_window, WM_COMMAND, ID_SELECTED_EFFECT_TOGGLE, 0);
 	if (CurrentPreset(preset_role::Look).current.MonochromeEnabled == before_matrix.MonochromeEnabled ||
@@ -1331,7 +1386,7 @@ static int TestEffectPageLayout()
 	const int saved_selected = selected_effect;
 	// Verify real page/font clearance, including dropdown and button pages.
 	for (int effect : { effect::ContrastCurves, effect::HdrGamma, effect::ColorBalance, effect::MidtoneGamma,
-	                    effect::Levels, effect::ShadowsHighlights, effect::CustomCurves, effect::Imported1dLut,
+	                    effect::Levels, effect::CustomCurves, effect::Imported1dLut,
 	                    effect::SplitToning, effect::ColorFilters, effect::NightLight, effect::Saturation, effect::ChannelMixer })
 	{
 		selected_effect = effect;
@@ -1585,6 +1640,10 @@ static int TestCaptionButtons()
 	{
 		return SendMessageW(main_window, WM_NCHITTEST, 0, MAKELPARAM(x, y));
 	};
+	if (!(GetWindowLongPtrW(main_window, GWL_STYLE) & WS_THICKFRAME) ||
+	    !(GetWindowLongPtrW(main_window, GWL_STYLE) & WS_MAXIMIZEBOX) ||
+	    hit(outer.right - 1, outer.bottom - 1) != HTBOTTOMRIGHT)
+		return 312;
 	if (hit(outer.right - ScaleForDpi(20), outer.top + ScaleForDpi(18)) != HTCLOSE ||
 	    hit(outer.right - ScaleForDpi(65), outer.top + ScaleForDpi(18)) != HTMINBUTTON ||
 	    hit(outer.left + ScaleForDpi(150), outer.top + ScaleForDpi(18)) != HTCAPTION)
@@ -1726,15 +1785,69 @@ static int TestSrgbClampControls()
 {
 	const auto previous = selected_effect;
 	const auto saved = clamp_configs;
+	const auto saved_panels = panel_configs;
+	const auto saved_dithering = dither_configs;
+	selected_effect = effect::Dithering;
+	RefreshInterface();
+	if (EffectListForRole(selected_effect) != correction_list || EffectListRow(selected_effect) != 3 ||
+		!(GetWindowLongPtrW(dither_blind, GWL_STYLE) & WS_VISIBLE) ||
+		!(GetWindowLongPtrW(output_depth, GWL_STYLE) & WS_VISIBLE) ||
+		SendMessageW(dither_mode, CB_GETCOUNT, 0, 0) != dither::MODE_COUNT) return 330;
+	const auto center = [](HWND control)
+	{
+		RECT r {};
+		GetWindowRect(control, &r);
+		return (r.top + r.bottom) / 2;
+	};
+	for (const auto& row : { std::array<HWND, 3> { dither_label, dither_mode, dither_test },
+	                         std::array<HWND, 3> { compare_label, dither_other, dither_blind } })
+		if (std::abs(center(row[0]) - center(row[1])) > 1 || center(row[0]) != center(row[2])) return 335;
+	if (std::abs(center(dither_note) - center(output_depth)) > 1) return 336;
+	// Exercise the real dropdown notifications without opening the driver.
+	const auto original_source = SelectedSourceIndex();
+	const auto index = SendMessageW(source_choice, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Test NVIDIA display"));
+	if (index != static_cast<LRESULT>(display_sources.size())) return 332;
+	Source fake_display {};
+	fake_display.nvidia = true;
+	fake_display.identity = L"test-dither:1:0";
+	fake_display.hdr = true;
+	display_sources.push_back(fake_display);
+	SelectSource(static_cast<int>(index));
+	const auto choose = [](HWND combo, int id, int value)
+	{
+		SendMessageW(combo, CB_SETCURSEL, value, 0);
+		SendMessageW(main_window, WM_COMMAND, MAKEWPARAM(id, CBN_SELCHANGE), reinterpret_cast<LPARAM>(combo));
+	};
+	choose(dither_mode, ID_DITHER_MODE, 7);
+	if (SelectedDither().index != 7 || SelectedDither().enabled) return 333;
+	ChangeDither(ID_SELECTED_EFFECT_TOGGLE);
+	choose(dither_mode, ID_DITHER_MODE, 1);
+	choose(dither_other, ID_DITHER_OTHER, 2);
+	if (!SelectedDither().enabled || SelectedDither().index != 1) return 334;
+	display_sources.pop_back();
+	SendMessageW(source_choice, CB_DELETESTRING, index, 0);
+	SelectSource(original_source);
+	dither_configs = saved_dithering;
+	dither_configs[L"0123456789abcdefH"] = { true, 7 };
+	dither_configs[L"0123456789abcdefS"] = { false, 2 };
 	const auto settings_path = SettingsFilePath();
 	selected_effect = effect::SrgbClamp;
 	RefreshInterface();
 	if (EffectListForRole(selected_effect) != correction_list || EffectListRow(selected_effect) != 1 ||
-	    SendMessageW(correction_list, LB_GETCOUNT, 0, 0) != 2 ||
+	    SendMessageW(correction_list, LB_GETCOUNT, 0, 0) != 4 ||
 	    !(GetWindowLongPtrW(clamp_mode, GWL_STYLE) & WS_VISIBLE) ||
+	    (GetWindowLongPtrW(output_depth, GWL_STYLE) & WS_VISIBLE) ||
 	    (GetWindowLongPtrW(preset_choice, GWL_STYLE) & WS_VISIBLE)) return 280;
 	if (IsWindowEnabled(clamp_mode) && NextTabStop(reset_button, false) != clamp_mode) return 283;
 	constexpr auto KEY = L"0123456789abcdef";
+	selected_effect = effect::HdrToSdr;
+	RefreshInterface();
+	if (EffectListForRole(selected_effect) != correction_list || EffectListRow(selected_effect) != 2 ||
+	    !(GetWindowLongPtrW(panel_mode, GWL_STYLE) & WS_VISIBLE) ||
+	    SendMessageW(panel_mode, CB_GETCOUNT, 0, 0) != 3 ||
+	    !(GetWindowLongPtrW(virtual_hdr_setup, GWL_STYLE) & WS_VISIBLE) ||
+	    (GetWindowLongPtrW(clamp_mode, GWL_STYLE) & WS_VISIBLE)) return 310;
+	panel_configs[KEY] = { true, hdr_to_sdr::Target::AdobeRgb };
 	auto& config = clamp_configs[KEY];
 	config.Enabled = true;
 	config.Mode = 4;
@@ -1749,6 +1862,11 @@ static int TestSrgbClampControls()
 	const auto restored = clamp_configs.find(KEY);
 	if (restored == clamp_configs.end() || !restored->second.Enabled || restored->second.Mode != 4 ||
 	    std::abs(restored->second.Imported.green.y - 0.69) > 0.000001) return 282;
+	if (!panel_configs[KEY].enabled || panel_configs[KEY].target != hdr_to_sdr::Target::AdobeRgb) return 311;
+	if (!dither_configs.at(L"0123456789abcdefH").enabled || dither_configs.at(L"0123456789abcdefH").index != 7 ||
+		dither_configs.at(L"0123456789abcdefS").enabled) return 331;
+	dither_configs = saved_dithering;
+	panel_configs = saved_panels;
 	clamp_configs = saved;
 	selected_effect = previous;
 	RefreshInterface();
@@ -1798,7 +1916,7 @@ static int TestSidebarNavigation()
 	RECT corrections_bounds {};
 	GetWindowRect(correction_list, &corrections_bounds);
 	MapWindowPoints(nullptr, main_window, reinterpret_cast<POINT*>(&corrections_bounds), 2);
-	corrections_bounds.bottom = corrections_bounds.top + ScaleForDpi(effects::ROW_HEIGHT + 24);
+	corrections_bounds.bottom = corrections_bounds.top + ScaleForDpi(3 * effects::ROW_HEIGHT + 24);
 	effects::Layout(correction_list, corrections_bounds);
 	SendMessageW(correction_list, LB_SETTOPINDEX, 0, 0);
 	if (!effects::RouteWheel(correction_list, wheel_down, 0) ||
@@ -2255,14 +2373,7 @@ static int TestPopupsAndCaptionMenu()
 																	  SendMessageW(list, LB_GETITEMDATA, i, 0);
 																  close |= id == SC_CLOSE;
 																  power |= id == 0x1F30;
-																  if (id == SC_MAXIMIZE)
-																  {
-																	  maximize = true;
-																	  SendMessageW(list, LB_SETCURSEL, i, 0);
-																	  SendMessageW(list, WM_KEYDOWN, VK_RETURN, 0);
-																	  if (!IsWindow(menu))
-																		  return false;
-																  }
+																  maximize |= id == SC_MAXIMIZE;
 															  }
 															  return close && power && maximize;
 														  });
@@ -2355,6 +2466,8 @@ static int TestFontChange()
 	return 0;
 }
 
+int TestDiagnosticReport();
+
 int RunSurfaceUiTest()
 {
 	if (!ClippedListMatchesFull())
@@ -2363,6 +2476,7 @@ int RunSurfaceUiTest()
 		return 260;
 	using Check = int (*)();
 	const Check checks[] { TestSrgbClampControls,
+		                   TestDiagnosticReport,
 		                   TestSidebarNavigation,
 		                   TestHelpTexts,
 		                   TestWindowsEffectsAndNightLight,

@@ -397,9 +397,14 @@ void WriteImage(const std::filesystem::path& path, const Channels& values, bool 
 	LARGE_INTEGER start {};
 	ThrowIfFailed(stream->Seek(start, STREAM_SEEK_SET, nullptr), "Cannot rewind image output");
 	std::string bytes(static_cast<size_t>(stat.cbSize.QuadPart), '\0');
-	ULONG read = 0;
-	ThrowIfFailed(stream->Read(bytes.data(), static_cast<ULONG>(bytes.size()), &read), "Cannot read encoded image");
-	Require(read == bytes.size(), "Incomplete encoded image");
+	for (size_t offset = 0; offset < bytes.size();)
+	{
+		const auto remaining = static_cast<ULONG>(bytes.size() - offset);
+		ULONG read = 0;
+		ThrowIfFailed(stream->Read(bytes.data() + offset, remaining, &read), "Cannot read encoded image");
+		Require(read && read <= remaining, "Incomplete encoded image");
+		offset += read;
+	}
 	presets::WriteBytes(path, bytes, true);
 }
 }

@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include "recovery_rules.h"
 #include "adjustments.h"
-#include "srgb_clamp.h"
+#include "hdr_to_sdr.h"
 #include "profile_timing.h"
 
 namespace live
@@ -26,6 +26,7 @@ struct Output
 	bool safe = true; // SDR mode, retained for the timed diagnostic button.
 	bool supported = true, hdr = false, nvidia = false;
 	double white = 200;
+	bool virtual_hdr = false;
 };
 
 // Small, session-local memory for a fullscreen game which uses another mode
@@ -68,16 +69,45 @@ struct Settings
 	double NightWarmth = 0; // Independent correction; survives creative bypass.
 	bool SrgbClamp = false;
 	clamp::Config Clamp;
+	bool neutral_sdr_recovery = false;
+	hdr_to_sdr::Target Panel = hdr_to_sdr::Target::Off;
 	int GamutExpansion = 0; // Experimental HDR-only expansion, percent of safe P3 range.
 };
 
 std::vector<Output> ActiveOutputs();
 bool SameDisplays(const Output&, const Output&);
+
+// Remember the selected connection across a mode change, including the
+// repeated display notifications that Windows sends during profile cleanup.
+class VirtualHdrTransition
+{
+	Output _last;
+	bool _pending = false;
+public:
+	void Observe(const Output& output, bool enabled)
+	{
+		if (!output.supported) return;
+		if (!enabled || !output.virtual_hdr || output.hdr || !output.safe || !SameDisplays(_last, output))
+			_pending = false;
+		else if (_last.virtual_hdr && _last.hdr)
+			_pending = true;
+		_last = output;
+	}
+
+	bool Consume(const Output& output)
+	{
+		if (!_pending || output.identity != _last.identity || !output.virtual_hdr ||
+		    !output.supported || !output.safe || output.hdr) return false;
+		_pending = false;
+		return true;
+	}
+};
 // The outputs to reset when a session's monitors were rearranged, such as one display joining a clone group.
 // Empty when the same monitors are still together, or when the original ramp was not neutral.
 std::vector<Output> OutputsAfterLayoutChange(const std::wstring& session_identity, const Ramp& baseline,
                                              const std::vector<Output>& outputs);
 double EvaluateOutputCode(double code, int channel, const Output&, const Settings&);
+std::array<std::vector<double>, 3> BuildPanelCurves(const Output&, const Settings&);
 Ramp BuildGammaRamp(const Ramp& baseline, const Output& output, const Settings& settings);
 // Separate the calibration used for composition from the captured ramp that
 // must be restored. Only exact known transforms may be removed automatically.
@@ -106,6 +136,9 @@ public:
 	bool HasSameDisplayMode(const Output&) const;
 	bool IsGamutActive() const;
 	bool IsClampActive() const;
+	void LogClampSample(bool include_matrix) const noexcept;
+	bool IsPanelActive() const;
+	bool HasPreviousPanelProfile() const;
 	std::string GamutIssue() const;
 	void InheritCarryOver(const Session&);
 	void Start(const Output&, const Settings&, bool reset_to_identity = false);

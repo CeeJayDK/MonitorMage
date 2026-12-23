@@ -72,8 +72,19 @@ fullscreen; the independent helper restores the saved NVIDIA state and gamma.
 No alternate resolution/refresh is requested. Windows fullscreen optimizations
 can still affect the actual presentation path; API state is not PresentMon proof.
 
-Hidden resource validation passed on the LG at 3840x2160, 60 Hz, SDR. Exclusive
-entry, display transitions and visual behavior remain untested until ready.
+Hidden resource validation passed on the LG at 3840x2160, 60 Hz, SDR.
+
+## Fullscreen result (2026-11-18)
+
+On the LG alone in SDR with driver 621.14, DXGI confirmed fullscreen on the
+intended output. EDR SET returned NVAPI_OK, while immediate and delayed GET
+both reported mode 0. The user saw no change in the white patches. The probe
+confirmed return to windowed mode and verified restoration of the original
+NVIDIA state and gamma ramp. See the local log
+`reports/edr-fullscreen-20261118-190833.txt`.
+
+The windowed and DXGI fullscreen tests found no visible EDR effect on this
+setup. These results are specific to the tested driver and presentation paths.
 
 ## References
 

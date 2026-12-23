@@ -4,11 +4,12 @@ Save a picture with your look included
 
 1. Open the editor and choose the display below the graph.
 2. Open Settings, then Screenshots.
-3. Choose where to save your pictures. You can also change the shortcut here.
+3. Pictures are saved in Pictures > Monitor Mage by default. You can
+   choose another folder or change the shortcut here.
 4. Return to your game or picture and press Ctrl+Shift+Print Screen.
    You can also right-click the tray icon and choose Take screenshot.
-5. A shutter sound confirms capture. A notification tells you when saving finishes.
-   Look in the screenshot folder for the saved picture.
+5. The shutter sounds once the file is saved. Click Open folder in
+   screenshot settings to find your pictures.
 
 Compare the same moment before and after editing
 
@@ -24,8 +25,8 @@ Windows filters may already be visible in both files. Try Gentle contrast
 for a clear comparison.
 
 Play capture sound is on by default. Uncheck it in Settings, then Screenshots,
-to capture silently. The sound uses Windows audio and does not confirm that
-the file has finished saving.
+to capture silently. If Windows sends an entirely black picture, MonitorMage
+tries again. If both pictures are black, it skips the file and tells you.
 
 By default, pictures include your creative look. HDR gamma and Night light are
 left out. Turn on Include HDR gamma and Night light if you want them included.

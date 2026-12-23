@@ -12,16 +12,17 @@ std::vector<HWND> TabStopControls()
 		                      save_as_button,  export_button,       revert_preset_button };
 	if (settings_page)
 		order.insert(order.end(),
-		             { screenshot_settings_button, font_choice, shortcut_control, shortcut_button, startup_control,
-		               bypass_button, start_minimized_control, diagnostics_control, open_preset_button,
-		               saturation_report_button });
+		             { remote_button, screenshot_settings_button, saturation_report_button, font_choice, shortcut_control, shortcut_button, startup_control,
+		               bypass_button, display_tests_button, start_minimized_control, diagnostics_control, open_preset_button,
+		               export_diagnostics_button });
 	else
 	{
 		order.insert(order.end(), { selected_effect_toggle, reset_button });
 		order.insert(order.end(), { contrast_slider, pivot_slider, white_slider,
 		                            gamma_position == 0 ? gamma_choice : gamma_other, hdr_fix_control, display_preset_control });
 		order.insert(order.end(), adjustment_sliders.begin(), adjustment_sliders.end());
-		order.insert(order.end(), { curve_channel, import_button, export_1d_button, clamp_mode, clamp_import });
+		order.insert(order.end(), { curve_channel, import_button, export_1d_button, clamp_mode, clamp_import, panel_mode, virtual_hdr_setup,
+			dither_mode, dither_test, dither_other, dither_blind, output_depth });
 		if (selected_effect == effect::ColorFilters)
 			order.insert(order.end(), { filter_choice, filter_settings_button });
 		if (selected_effect == effect::NightLight)
@@ -125,7 +126,8 @@ static void LayoutEffectControls()
 	row(pivot_label, pivot_value, pivot_slider, 1);
 	row(white_label, white_value, white_slider, 0);
 	for (size_t i = 0; i < adjustment_sliders.size(); ++i)
-		row(adjustment_labels[i], adjustment_values[i], adjustment_sliders[i], static_cast<int>(i));
+		row(adjustment_labels[i], adjustment_values[i], adjustment_sliders[i], static_cast<int>(i) +
+		    (selected_effect == effect::ContrastCurves ? 2 : 0));
 	const auto width = [&](HWND control, int minimum = 64, int maximum = 240)
 	{
 		return ui::ContentWidth(control, ui_font, minimum, maximum);
@@ -175,6 +177,7 @@ static void LayoutEffectControls()
 		align_track(slider);
 	const int rows = selected_effect == effect::NightLight     ? 6
 	                 : selected_effect == effect::ColorBalance ? 5
+	                 : selected_effect == effect::ContrastCurves ? 4
 	                 : selected_effect == effect::Levels       ? 4
 	                 : selected_effect == effect::HdrGamma     ? 4
 	                                                           : 2;
@@ -187,7 +190,10 @@ static void LayoutEffectControls()
 
 static void RefreshEffectLists(int source_index, bool valid)
 {
-	const bool correction_powered =
+	const bool panel_enabled = valid && PanelForOutput(display_sources[source_index]) != hdr_to_sdr::Target::Off;
+	const bool converting = panel_enabled && display_sources[source_index].hdr;
+	const bool panel_powered = corrections_requested && live_session.IsPanelActive() && !power_suspended && !hdr_pending;
+	const bool correction_powered = !converting &&
 		corrections_requested && !power_suspended && !hdr_pending && profile_action != applications::Action::Disable &&
 		profile_action != applications::Action::PauseHdr && valid && display_sources[source_index].supported &&
 		(display_sources[source_index].hdr || CurrentPreset(preset_role::Correction).current.ApplyInSdr);
@@ -198,15 +204,17 @@ static void RefreshEffectLists(int source_index, bool valid)
 	enabled[effect::HdrGamma] = hdr_fix_enabled;
 	const bool look_bypassed = IsLookBypassed();
 	const bool look_powered = corrections_requested && !look_bypassed;
-	const bool gamut_powered = look_powered && !power_suspended && !hdr_pending &&
+	const bool gamut_powered = !converting && look_powered && !power_suspended && !hdr_pending &&
 		profile_action != applications::Action::Disable && valid && display_sources[source_index].hdr &&
 		live_session.GamutIssue().empty();
 	ui::ToggleButton(effects_power, !look_bypassed, corrections_requested);
 	effects::Update(effect_list, creative_order, enabled, false, selected_effect, look_powered, gamut_powered);
+	enabled[effect::HdrToSdr] = panel_enabled;
 	enabled[effect::SrgbClamp] = valid && ClampForOutput(display_sources[source_index]).Enabled;
 	const bool clamp_powered = corrections_requested && live_session.IsClampActive() && !power_suspended && !hdr_pending;
-	effects::Update(correction_list, { effect::HdrGamma, effect::SrgbClamp }, enabled, profile_action == applications::Action::PauseHdr, selected_effect,
-	                correction_powered, true, clamp_powered);
+	enabled[effect::Dithering] = SelectedDither().enabled;
+	effects::Update(correction_list, { effect::HdrGamma, effect::SrgbClamp, effect::HdrToSdr, effect::Dithering }, enabled, profile_action == applications::Action::PauseHdr, selected_effect,
+	                correction_powered, true, clamp_powered, panel_powered, DitherActive());
 	const bool night_powered =
 		corrections_requested && night_level > 0 && !power_suspended && !hdr_pending &&
 		profile_action != applications::Action::Disable &&
@@ -224,6 +232,8 @@ static void RefreshEffectLists(int source_index, bool valid)
 	                 selected_effect == effect::ColorFilters ? true
 	                 : selected_effect == effect::NightLight ? night_powered
 	                 : selected_effect == effect::HdrGamma   ? correction_powered
+	                 : selected_effect == effect::Dithering ? DitherActive()
+	                 : selected_effect == effect::HdrToSdr ? panel_powered
 	                 : selected_effect == effect::SrgbClamp ? clamp_powered
 	                 : selected_effect == effect::GamutExpansion ? gamut_powered
 	                                                         : look_powered);
@@ -242,7 +252,7 @@ static void RefreshEffectDescription()
 		SetTextIfChanged(
 			effect_description,
 			selected_effect == effect::ContrastCurves
-				? L"Make dark and bright tones stand apart. Pivot sets the tone that stays unchanged. Zero has no effect."
+				? L"Move Pivot right to brighten when Contrast is set. Shadows and Highlights fine-tune the curve."
 				: L"Adjust shadows in ordinary content when Windows HDR is on. Gamma changes the shadow brightness.");
 	const wchar_t* explanations[] {
 		L"",
@@ -261,11 +271,17 @@ static void RefreshEffectDescription()
 		SetTextIfChanged(
 			effect_description,
 			L"Windows color filters apply to all displays for your account. They stay on when MonitorMage is off or closed.");
+	if (selected_effect == effect::Dithering)
+		SetTextIfChanged(effect_description, L"Turn on Dithering to apply Mode. Compare with is only used for Blind A/B.");
+	if (selected_effect == effect::HdrToSdr)
+		SetTextIfChanged(effect_description, L"Virtual HDR for SDR screens receiving an HDR signal. Match your monitor's color mode. Leave off on true HDR screens.");
 	if (selected_effect == effect::SrgbClamp)
-		SetTextIfChanged(effect_description, L"Keep ordinary colors natural on a wide-gamut monitor. Choose the gamut your monitor uses. Applies to this display in SDR mode.");
+		SetTextIfChanged(effect_description, L"Choose the colors your monitor can show. MonitorMage uses this to limit colors to sRGB.");
 	if (selected_effect == effect::GamutExpansion)
 		SetTextIfChanged(effect_description,
 			L"Experimental: richer colors on the selected HDR display. Affects all content. 0% leaves colors unchanged. Release the slider to apply. Paused in SDR.");
+	if (live_session.IsPanelActive() && (selected_effect == effect::HdrGamma || selected_effect == effect::GamutExpansion))
+		SetTextIfChanged(effect_description, L"Paused while HDR to SDR is on for this screen.");
 	if (selected_effect == effect::Saturation)
 		SetTextIfChanged(effect_description, L"All displays: 0% grayscale, 100% unchanged. Strong boosts may clip.");
 	if (selected_effect == effect::ChannelMixer)
@@ -276,6 +292,11 @@ static void RefreshEffectDescription()
 		SetTextIfChanged(
 			effect_description,
 			L"Warmer colors in the evening. Applies to all included displays, independently of your look. Linked displays change together.");
+}
+
+static std::wstring CurvePercent(int value)
+{
+	return (value > 0 ? L"+" : L"") + std::to_wstring(value) + L"%";
 }
 
 static COLORREF AdjustmentSliderColor(size_t i, const Parameter& p)
@@ -336,7 +357,8 @@ static void RefreshAdjustmentSliders(const std::vector<Parameter>& controls, boo
 				SendMessageW(adjustment_sliders[i], TBM_SETPOS, TRUE, *p.value);
 			SetTextIfChanged(adjustment_labels[i], p.label);
 			SetTextIfChanged(adjustment_values[i],
-			                 (selected_effect >= effect::Saturation || (selected_effect == effect::NightLight && i == 0)
+			                 (selected_effect == effect::ContrastCurves ? CurvePercent(*p.value)
+			                  : selected_effect >= effect::Saturation || (selected_effect == effect::NightLight && i == 0)
 			                      ? std::to_wstring(*p.value) + L"%"
 			                  : selected_effect == effect::NightLight ? std::to_wstring(*p.value)
 			                                                          : FormatDecimal(*p.value / 100.0))
@@ -350,10 +372,14 @@ static void RefreshAdjustmentHelp(const std::vector<Parameter>& controls)
 	static constexpr const wchar_t* PARAMETER_HELP[][5] {
 		{ L"Red balance", L"Green balance", L"Blue balance", L"Warmth", L"Tint" },
 		{ L"Midtone brightness" },
-		{ L"Input black level", L"Input white level", L"Output black level", L"Output white level" },
-		{ L"Shadow brightness", L"Highlight brightness" }
+		{ L"Input black level", L"Input white level", L"Output black level", L"Output white level" }
 	};
-	if (selected_effect >= effect::FirstCreative && selected_effect <= effect::ShadowsHighlights)
+	if (selected_effect == effect::ContrastCurves)
+	{
+		ui::SetHelpText(adjustment_sliders[0], L"Shadow brightness");
+		ui::SetHelpText(adjustment_sliders[1], L"Highlight brightness");
+	}
+	if (selected_effect >= effect::FirstCreative && selected_effect <= effect::Levels)
 		for (size_t i = 0; i < controls.size(); ++i)
 			ui::SetHelpText(adjustment_sliders[i], PARAMETER_HELP[selected_effect - effect::FirstCreative][i]);
 	if (selected_effect == effect::SplitToning)
@@ -382,7 +408,10 @@ static void RefreshAdjustmentHelp(const std::vector<Parameter>& controls)
 static void ShowControlsForCurrentPage()
 {
 	SetControlVisible(saturation_report_button, settings_page);
+	SetControlVisible(export_diagnostics_button, settings_page);
 	SetControlVisible(screenshot_settings_button, settings_page);
+	SetControlVisible(display_tests_button, settings_page);
+	SetControlVisible(remote_button, settings_page);
 	SetControlVisible(curve_channel, selected_effect == effect::CustomCurves && !settings_page);
 	SetControlVisible(import_button, selected_effect == effect::Imported1dLut && !settings_page);
 	SetControlVisible(export_1d_button, selected_effect == effect::Imported1dLut && !settings_page);
@@ -405,7 +434,7 @@ static void ShowControlsForCurrentPage()
 	for (HWND control :
 	     { preset_choice, autosave_control, save_preset_button, save_as_button, export_button, revert_preset_button })
 		SetControlVisible(control, settings_page || selected_effect < effect::FirstWindows ||
-		                               (selected_effect >= effect::Saturation && selected_effect != effect::SrgbClamp));
+		                               (selected_effect >= effect::Saturation && selected_effect < effect::SrgbClamp));
 	SetControlVisible(version_label, settings_page);
 	SetControlVisible(startup_control, settings_page);
 	SetControlVisible(start_minimized_control, settings_page);
@@ -480,9 +509,9 @@ static void RefreshFilterAndStartupControls()
 		SendMessageW(diagnostics_control, BM_SETCHECK, diagnostics_check, 0);
 	SetTextIfChanged(settings_button, settings_page ? L"Back to effects" : ui::wording::LABEL_SETTINGS);
 	SetTextIfChanged(amount_label, L"Contrast");
-	SetTextIfChanged(amount_value, FormatDecimal(ContrastAmount()).c_str());
+	SetTextIfChanged(amount_value, CurvePercent(contrast_position).c_str());
 	SetTextIfChanged(pivot_label, L"Pivot");
-	SetTextIfChanged(pivot_value, FormatDecimal(ContrastPivot()).c_str());
+	SetTextIfChanged(pivot_value, (std::to_wstring(pivot_position) + L"%").c_str());
 }
 
 // Chooses the one message to show. Later checks are more important and replace earlier ones.
@@ -494,7 +523,7 @@ static std::wstring BuildStatusText(bool applying)
 		status_text = L"Ready. No adjustments are changing the picture.";
 	if (!live_error && corrections_requested && IsLookBypassed())
 		status_text = L"Effects paused. Monitor corrections can still be active.";
-	if (!render_only && !hotkey_message.empty())
+	if (!render_only && !live_error && !hotkey_message.empty())
 		status_text += L" " + hotkey_message;
 	if (!live_error && !preset_message.empty())
 	{
@@ -553,6 +582,13 @@ static std::wstring BuildStatusText(bool applying)
 		status_error = true;
 	}
 	const auto gamut_issue = live_session.GamutIssue();
+	if (!render_only && !gamut_issue.empty() && CurrentSettings().Panel != hdr_to_sdr::Target::Off)
+	{
+		status_text = ui::messages::FriendlyError(gamut_issue);
+		if (status_text.find(L"HDR to SDR") == std::wstring::npos)
+			status_text = L"HDR to SDR is paused. " + status_text;
+		status_error = true;
+	}
 	if (!render_only && !gamut_issue.empty() && CurrentSettings().SrgbClamp && !live_output.hdr)
 	{
 		status_text = L"sRGB clamp is paused. " + ui::messages::FriendlyError(gamut_issue);
@@ -585,7 +621,7 @@ static void RefreshLookLabels(bool profile_active)
 	std::wstring origin =
 		application_context_active
 			? (foreground_program.IsManualOverride() ? L"Manual override: " : L"Application profile: ") +
-				  programs::DisplayName(foreground_program.FocusedProgram())
+				  programs::DisplayName(pinned_profile ? forced_rule.Executable : foreground_program.FocusedProgram())
 			: L"Manual look";
 	std::wstring look_state = look_name;
 	if (profile_action == applications::Action::Disable)
@@ -692,6 +728,8 @@ static void RefreshDisplayControls(int source_index, bool valid)
 // Makes every control match the program's current state. Called after anything changes.
 void RefreshInterface(bool force_tray_icon)
 {
+	SyncDithering();
+	WatchClamp();
 	if (!editor_ready || (!render_only && !editor_sync_depth && !IsWindowVisible(main_window)))
 	{
 		if (runtime_ready)
@@ -721,6 +759,7 @@ void RefreshInterface(bool force_tray_icon)
 	if (selected_effect == effect::HdrGamma && !settings_page)
 		RefreshDisplayPresetControl();
 	RefreshToolbarButtons(source_index, valid, profile_active);
+	RefreshDither();
 	RefreshDisplayControls(source_index, valid);
 	UpdateTray(force_tray_icon);
 	LayoutEffectControls();
@@ -779,10 +818,11 @@ void LayoutEditorControls()
 		SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font), TRUE);
 	// Headings have equal space above and below the text. Collapsing a
 	// group gives its space to the remaining rows, rather than leaving a hole.
-	constexpr int HEADING_HEIGHT = 32;
+	constexpr int HEADING_HEIGHT = 26;
 	constexpr int FOOTER_HEIGHT = 16;
-	constexpr int CORRECTIONS_HEIGHT = 2 * effects::ROW_HEIGHT;
-	constexpr int PERSONAL_TOP = HEADING_HEIGHT + CORRECTIONS_HEIGHT;
+	const int row_height = (ScaleForDpi(effects::ROW_HEIGHT) * 96 + dpi - 1) / dpi;
+	const int CORRECTIONS_HEIGHT = 4 * row_height;
+	const int PERSONAL_TOP = HEADING_HEIGHT + CORRECTIONS_HEIGHT;
 	PlaceControl(corrections_heading, 0, 0, SIDEBAR_WIDTH, HEADING_HEIGHT);
 	const auto place_list = [&](HWND list, int y, int height, bool visible)
 	{
@@ -793,7 +833,7 @@ void LayoutEditorControls()
 	};
 	place_list(correction_list, HEADING_HEIGHT, CORRECTIONS_HEIGHT, corrections_expanded);
 	const int personal_height = std::min(std::max(2, static_cast<int>(SendMessageW(windows_effect_list, LB_GETCOUNT, 0, 0))) *
-	                                     effects::ROW_HEIGHT, CLIENT_HEIGHT / 3 - PERSONAL_TOP);
+	                                     row_height, CLIENT_HEIGHT / 2 - PERSONAL_TOP);
 	place_list(windows_effect_list, PERSONAL_TOP, personal_height, corrections_expanded);
 	const int heading_top = corrections_expanded ? PERSONAL_TOP + personal_height : HEADING_HEIGHT;
 	constexpr int SWITCH_WIDTH = 38;
@@ -811,10 +851,13 @@ void LayoutEditorControls()
 	PlaceControl(font_label, 198, 98, 220, 20);
 	PlaceControl(font_choice, 198, 125, width(font_choice, 128, 220), 180);
 	PlaceControl(open_preset_button, 198, 228, width(open_preset_button), 28);
-	PlaceControl(bypass_button, 456, 164, width(bypass_button, 100), 28);
-	PlaceControl(saturation_report_button, 456, 228, width(saturation_report_button), 28);
-	PlaceControl(screenshot_settings_button, 456, 64, width(screenshot_settings_button), 28);
-	PlaceControl(version_label, 198, 64, 220, 24);
+	PlaceControl(bypass_button, 456, 164, width(bypass_button, 100, 145), 28);
+	PlaceControl(display_tests_button, 610, 164, width(display_tests_button, 100, 146), 28);
+	PlaceControl(export_diagnostics_button, 456, 228, width(export_diagnostics_button, 120, 300), 28);
+	PlaceControl(saturation_report_button, 594, 64, width(saturation_report_button, 90, 162), 28);
+	PlaceControl(screenshot_settings_button, 456, 64, width(screenshot_settings_button, 64, 130), 28);
+	PlaceControl(version_label, 198, 64, 153, 24);
+	PlaceControl(remote_button, 356, 64, 90, 28);
 	PlaceControl(startup_control, 198, 164, 220, 26);
 	PlaceControl(start_minimized_control, 198, 196, 220, 26);
 	PlaceControl(diagnostics_control, 456, 196, 220, 26);
@@ -829,7 +872,7 @@ void LayoutEditorControls()
 	}
 	for (HWND control : { settings_button, font_choice, font_label, curve_channel, import_button, export_1d_button })
 		SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font), TRUE);
-	for (HWND control : { version_label, startup_control, start_minimized_control, diagnostics_control, screenshot_settings_button })
+	for (HWND control : { version_label, startup_control, start_minimized_control, diagnostics_control, display_tests_button, remote_button, screenshot_settings_button, export_diagnostics_button })
 		SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font), TRUE);
 	for (HWND control : { filter_choice, filter_settings_button, correction_note })
 		SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font), TRUE);
@@ -838,6 +881,25 @@ void LayoutEditorControls()
 		SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font), TRUE);
 	SendMessageW(order_hint, WM_SETFONT, reinterpret_cast<WPARAM>(hint_font ? hint_font : ui_font), TRUE);
 	LayoutClampControls();
+	for (auto control : { dither_label, compare_label, dither_mode, dither_other, dither_test, dither_blind, dither_note, output_depth })
+		SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font), TRUE);
+	// Windows sizes the closed combo from its font. Its requested height includes the open list.
+	const auto dither_row = [](int top, HWND label, HWND combo, HWND button)
+	{
+		PlaceControl(label, 198, top, 118, 28);
+		PlaceControl(button, 552, top, 116, 28);
+		PlaceControl(combo, 322, top, 214, 300);
+		RECT bounds {};
+		GetWindowRect(combo, &bounds);
+		MapWindowPoints(nullptr, main_window, reinterpret_cast<POINT*>(&bounds), 2);
+		const int offset = (ScaleForDpi(28) - (bounds.bottom - bounds.top)) / 2;
+		SetWindowPos(combo, nullptr, bounds.left, bounds.top + offset, 0, 0,
+		             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+	};
+	dither_row(154, dither_label, dither_mode, dither_test);
+	dither_row(189, compare_label, dither_other, dither_blind);
+	PlaceControl(output_depth, 198, 224, 148, 28);
+	PlaceControl(dither_note, 358, 219, 398, 38);
 	ui::RefreshCaptionFont(main_window);
 	RefreshPresetChoice();
 	RefreshInterface();
@@ -856,8 +918,27 @@ void ShowEditor()
 	ApplyLiveCorrections();
 	RefreshInterface();
 	UpdateTray(true);
+	// Tray activation should be useful from another room even if Windows
+	// still considers the editor's previous monitor connected.
+	POINT cursor {};
+	const auto destination = GetCursorPos(&cursor) ? MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST) : nullptr;
 	ShowWindow(main_window, SW_SHOW);
-	ShowWindow(main_window, SW_RESTORE);
+	if (IsIconic(main_window)) ShowWindow(main_window, SW_RESTORE);
+	MONITORINFO info { sizeof(info) };
+	if (destination && MonitorFromWindow(main_window, MONITOR_DEFAULTTONEAREST) != destination &&
+	    GetMonitorInfoW(destination, &info))
+	{
+		if (IsZoomed(main_window)) ShowWindow(main_window, SW_RESTORE);
+		const auto& work = info.rcWork;
+		SetWindowPos(main_window, nullptr, work.left, work.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+		// Moving can trigger WM_DPICHANGED. Use the new scale for centering.
+		ui::RepairWindowSize(main_window);
+		RECT bounds {};
+		GetWindowRect(main_window, &bounds);
+		const LONG x = work.left + (work.right - work.left - (bounds.right - bounds.left)) / 2;
+		const LONG y = work.top + (work.bottom - work.top - (bounds.bottom - bounds.top)) / 2;
+		SetWindowPos(main_window, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+	}
 	SetForegroundWindow(main_window);
 }
 

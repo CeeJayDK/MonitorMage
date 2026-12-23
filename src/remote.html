@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MonitorMage Remote</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;background:#16191e;color:#eef2f6;font:16px/1.45 system-ui,sans-serif;max-width:35rem;padding:24px 18px 36px;color-scheme:dark}
+header,.row,label{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{font-size:21px;font-weight:600;letter-spacing:-.6px;margin:0}header{margin-bottom:20px}h1 span,small,p{color:#a7b3c2}
+section{padding:18px;background:#23272e;border:1px solid #343943;border-radius:20px;margin-top:16px}
+button,input,select{font:inherit;border:1px solid #47515e;border-radius:12px;background:#2c323b;color:inherit;padding:12px;min-height:48px;min-width:0}
+button{cursor:pointer;touch-action:manipulation;font-weight:550}button:hover,select:focus{border-color:#6bcfff}button:active{transform:scale(.97)}
+button[aria-pressed=true],.primary{background:#75d1fa;color:#102635;border-color:transparent}
+select{width:100%;margin:7px 0 14px}input[type=range]{width:100%;padding:0;accent-color:#74d0fa;margin:2px 0 12px}
+.row>*{flex:1}.row select{flex:5;text-align:center;font-size:19px;margin:0}#fav{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}#fav button{font-size:14px;padding:8px 12px;min-height:40px}
+#code{letter-spacing:3px;width:100%;margin-bottom:12px}#pair button,#bypass{width:100%}#bypass{margin-top:16px}
+#notice{color:#ffcb88;min-height:22px;margin-top:12px}output{color:#8edbff;font-variant-numeric:tabular-nums}p{margin:8px 0 16px}
+</style>
+<header><h1>MonitorMage <span>Remote</span></h1><button id="power" hidden>Power</button></header>
+<section id="pair"><form><label for="code">Pair this device</label><p>Enter the eight digits shown on your PC.</p><input id="code" inputmode="numeric" pattern="[0-9]{8}" required autocomplete="off" maxlength="8"><button class="primary">Connect</button></form></section>
+<main hidden id="controls">
+<small id="display"></small>
+<section><label for="look">Look <small id="dirty"></small></label>
+<div class="row"><button id="previous" aria-label="Previous look">❮</button><select id="look"></select><button id="next" aria-label="Next look">❯</button></div>
+<div id="fav"></div><button id="bypass">Bypass look</button></section>
+<section id="sliders"><small id="autosave"></small></section>
+<section><label for="profile">Application profile</label><select id="profile"></select><small id="current"></small></section>
+</main><div role="status" id="notice"></div>
+<script src="/remote.js"></script></html>

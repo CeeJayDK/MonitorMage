@@ -84,8 +84,19 @@ void Tests()
 	Rejects([&] { reference.SampleLut(1); }, "Short LUT rejected");
 	Rejects([&] { reference.SampleLut(4097); }, "Oversized LUT rejected");
 
+	for (int contrast : { -50, -1, 1, 50 })
+	{
+		const auto at = [contrast](int position)
+		{
+			const int pivot = color::MirrorPivot(contrast, position);
+			Check(color::MirrorPivot(contrast, pivot) == position, "Pivot round trip");
+			return color::ApplyContrast(.5, contrast / 100.0, pivot / 100.0);
+		};
+		Check(at(20) < at(50) && at(50) < at(80), "Pivot right brightens for either sign");
+	}
+
 	// Exercise creative contrast in source SDR code space, before HDR gamma.
-	for (double contrast : { -0.25, 0.0, 0.25 })
+	for (double contrast : { -0.50, -0.25, 0.0, 0.25, 0.50 })
 		for (bool fix : { false, true })
 		{
 			double previous = 0;

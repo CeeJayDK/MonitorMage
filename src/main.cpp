@@ -15,6 +15,7 @@
 #include <locale>
 #include "app_settings.h"
 #include "color_math.h"
+#include "hdr_to_sdr.h"
 
 namespace
 {
@@ -441,8 +442,35 @@ Ramp ComposeContrastRamp(const Ramp& baseline, double amount, double pivot)
 	return result;
 }
 
+Ramp BuildPqToSdrRamp(double white)
+{
+	Ramp result {};
+	for (size_t i = 0; i < 256; ++i)
+	{
+		const auto code = hdr_to_sdr::MapPq(i / 255.0, white, hdr_to_sdr::Encoding::Srgb);
+		for (auto& channel : result)
+			channel[i] = static_cast<WORD>(std::lround(65535 * code));
+	}
+	return result;
+}
+
 void RunCurveSelfTest()
 {
+	for (double white : { 80., 203., 240., 480. })
+	{
+		const auto ramp = BuildPqToSdrRamp(white);
+		if (ramp[0] != ramp[1] || ramp[1] != ramp[2] || ramp[0].front() != 0 ||
+		    !std::is_sorted(ramp[0].begin(), ramp[0].end()))
+			throw std::runtime_error("Invalid PQ to SDR ramp");
+		int previous = -1;
+		for (double nits : { 0., 1., 5., 20., 80., 160., 203., 300., 500., 700., 1000., 2000. })
+		{
+			const int sample = ramp[0][std::lround(255 * color::NitsToPq(nits))];
+			if (sample <= previous)
+				throw std::runtime_error("PQ to SDR test tones merged");
+			previous = sample;
+		}
+	}
 	Ramp base {};
 	for (size_t c = 0; c < 3; ++c)
 		for (size_t i = 0; i < 256; ++i)
@@ -646,7 +674,7 @@ double QuerySdrWhiteNits(const std::wstring& source)
 }
 
 int RunTimedLutTest(const std::wstring& source, double amount, double pivot, DWORD seconds, bool hdr = false,
-                    double gamma = 2.2)
+                    double gamma = 2.2, const std::wstring& sdr_panel = {})
 {
 	Handle lease(CreateMutexW(nullptr, TRUE, L"Local\\LutWorkbench-LutWriter"));
 	const DWORD lease_error = GetLastError();
@@ -668,8 +696,29 @@ int RunTimedLutTest(const std::wstring& source, double amount, double pivot, DWO
 		for (size_t i = 0; i < 256; ++i)
 			channel[i] = static_cast<WORD>(i * 257);
 	const double white = hdr ? QuerySdrWhiteNits(source) : 0;
-	Ramp adjusted = hdr ? BuildHdrRamp(white, gamma) : ComposeContrastRamp(snapshot.ramp, amount, pivot);
-	if (hdr && RampDifference(snapshot.ramp, identity) > 2 &&
+	const bool convert = !sdr_panel.empty();
+	bool neutral = RampDifference(snapshot.ramp, identity) <= 2;
+	if (convert)
+	{
+		// Some drivers return a neutral 8-bit ramp shifted into the high byte.
+		bool shifted = true;
+		for (const auto& channel : snapshot.ramp)
+			for (size_t i = 0; i < channel.size(); ++i)
+				shifted = shifted && channel[i] == i * 256;
+		neutral = neutral || shifted;
+		bool matched = false;
+		for (const auto& path : ActiveDisplayPaths())
+			if (path.source == source && path.identity.find(L"#" + sdr_panel + L"#") != std::wstring::npos &&
+			    path.info.targetInfo.outputTechnology == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EXTERNAL &&
+			    path.color.bitsPerColorChannel == 10)
+				matched = true;
+		if (!hdr || !matched || !neutral)
+			throw std::runtime_error("Expected the specified 10-bit DP panel with a neutral ramp. Nothing changed.");
+		std::wcout << L"PQ to SDR, Windows white " << white << L" nits, " << seconds << L" seconds.\n";
+	}
+	Ramp adjusted = convert ? BuildPqToSdrRamp(white) :
+	                hdr ? BuildHdrRamp(white, gamma) : ComposeContrastRamp(snapshot.ramp, amount, pivot);
+	if (hdr && !neutral &&
 	    RampDifference(snapshot.ramp, BuildHdrRamp(white, 2.2)) > 2 &&
 	    RampDifference(snapshot.ramp, BuildHdrRamp(white, 2.4)) > 2)
 		throw std::runtime_error(
@@ -720,7 +769,7 @@ int RunTimedLutTest(const std::wstring& source, double amount, double pivot, DWO
 			throw std::runtime_error("Display changed before application");
 		HANDLE wait[] = { cancel.handle, child.handle };
 		bool apply = true;
-		if (hdr)
+		if (hdr && !convert)
 		{
 			std::wcout << L"HDR comparison: SDR white=" << white << L" nits, gamma=" << gamma
 					   << L". Identity reference for 2 seconds, then correction for " << seconds - 2 << L" seconds.\n"
@@ -748,7 +797,9 @@ int RunTimedLutTest(const std::wstring& source, double amount, double pivot, DWO
 			std::wcout << L"Correction API accepted; exact readback=" << (match ? L"yes" : L"no")
 					   << L". Observe the image; readback alone proves no visible effect.\n"
 					   << std::flush;
-			WaitForMultipleObjects(2, wait, FALSE, (hdr ? seconds - 2 : seconds) * 1000);
+			if (convert && !match)
+				throw std::runtime_error("PQ to SDR readback mismatch");
+			WaitForMultipleObjects(2, wait, FALSE, (hdr && !convert ? seconds - 2 : seconds) * 1000);
 		}
 	}
 	catch (const std::exception& error)
@@ -783,6 +834,7 @@ void PrintUsage()
   LutDiagnostic --test \\.\DISPLAY1 [--contrast 0.15] [--pivot 0.5] [--seconds 10]
   LutDiagnostic --test-hdr \\.\DISPLAY1 [--gamma 2.2] [--seconds 10]
   LutDiagnostic --test-hdr-auto                Compare on the sole active HDR output
+  LutDiagnostic --test-pq-sdr SOURCE PANEL_ID  12 seconds on a spoofed SDR DisplayPort panel only
   LutDiagnostic --restore "path-to-snapshot.bin"
 
 Test limits: contrast [-0.25,0.25], pivot [0.2,0.8], duration [1,15] seconds.
@@ -877,6 +929,8 @@ int wmain(int argc, wchar_t** argv)
 			ExportHdr(argv[2], white, gamma, static_cast<std::size_t>(entries));
 			return 0;
 		}
+		if (argc == 4 && std::wstring(argv[1]) == L"--test-pq-sdr" && std::wstring(argv[3]).size() == 7)
+			return RunTimedLutTest(argv[2], 0, 0.5, 12, true, 2.2, argv[3]);
 		if (argc >= 3 && std::wstring(argv[1]) == L"--test-hdr")
 		{
 			double gamma = 2.2, seconds = 10;

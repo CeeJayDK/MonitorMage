@@ -119,6 +119,25 @@ int main(int argc, char** argv)
 			// Explicit opt-in read-only hardware probe; not part of CTest.
 			const auto outputs = live::ActiveOutputs();
 			Check(!outputs.empty(), "No display for capture probe");
+			if (argc == 2 && std::string(argv[1]) == "--verify-capture")
+			{
+				Check(outputs.size() == 1, "Use a single screen for this check");
+				const auto& output = outputs.front();
+				Check(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)), "COM initialization failed");
+				auto image = screenshot::Capture(output.name, output.hdr);
+				screenshot::Request request;
+				request.output = output;
+				request.settings.HdrFix = false;
+				image = screenshot::Process(std::move(image), request);
+				const auto png = image.hdr ? screenshot::EncodeHdr(image) : screenshot::EncodeSdr(image, output.white);
+				const auto pixels = Decode16(png, image.width, image.height);
+				const auto range = std::minmax_element(pixels.begin(), pixels.end());
+				Check(*range.first < *range.second, "Uniform capture");
+				std::cout << image.width << 'x' << image.height << " depth=" << unsigned(png[24])
+				          << " fpnge=" << screenshot::CanUseFpnge() << " nonuniform capture verified in memory\n";
+				CoUninitialize();
+				return 0;
+			}
 			if (argc == 3 && std::string(argv[1]) == "--worker-probe")
 			{
 				const HWND window = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
@@ -177,6 +196,9 @@ int main(int argc, char** argv)
 			Check(gray_patch[0] >= previous && gray_patch[0] <= 1, "Gray ramp");
 			previous = gray_patch[0];
 		}
+		Near(screenshot::HalfToFloat(0x7c00), 125.0);
+		Near(screenshot::HalfToFloat(0xfc00), -125.0);
+		Near(screenshot::HalfToFloat(0x7e00), 0.0);
 		Near(screenshot::HalfToFloat(0x3c00), 1.0);
 		Near(screenshot::HalfToFloat(0xc000), -2.0);
 		Near(screenshot::HalfToFloat(1), std::ldexp(1.0, -24), 1e-12);
@@ -201,10 +223,18 @@ int main(int argc, char** argv)
 			Near(value, color::ApplyContrast(gray, .2, .5));
 		CheckPair(image);
 		const auto sdr = screenshot::EncodeSdr(image, 200.0);
-		std::vector<std::uint8_t> decoded;
-		std::uint32_t width = 0, height = 0, channels = 0;
-		Check(fpng::fpng_decode_memory(sdr.data(), static_cast<std::uint32_t>(sdr.size()), decoded, width, height, channels, 3) == 0, "SDR PNG round trip failed");
-		Check(width == 3 && height == 1 && decoded[0] == 51 && decoded[1] == 128 && decoded[2] == 230, "SDR pixel mismatch");
+		auto decoded = Decode16(sdr, 3, 1);
+		Check(sdr[24] == 8 && decoded[0] == 51 * 257 && decoded[1] == 128 * 257 && decoded[2] == 230 * 257, "SDR pixel mismatch");
+		Check(screenshot::HasPicture(image) && !screenshot::HasPicture({ 1, 1, false, { { 0, 0, 0 } } }), "Black frame detection");
+		std::cout << "Encoder: " << (screenshot::CanUseFpnge() ? "fpnge level 4" : "legacy") << '\n';
+		// Odd row widths exercise the vector tail and PNG row filtering.
+		screenshot::Image pattern { 513, 47, false };
+		for (unsigned i = 0; i < pattern.width * pattern.height; ++i)
+			pattern.pixels.push_back({ (i & 255) / 255.f, ((i >> 3) & 255) / 255.f, ((i * 73) & 255) / 255.f });
+		const auto rgb = Decode16(screenshot::EncodeSdr(pattern, 200), pattern.width, pattern.height);
+		for (size_t i = 0; i < pattern.pixels.size(); ++i)
+			for (int c = 0; c < 3; ++c)
+				Check(rgb[3 * i + c] == std::lround(pattern.pixels[i][c] * 65535), "SDR row mismatch");
 		screenshot::Image highlights { 4, 1, true };
 		for (float nits : { 500.f, 700.f, 1000.f, 2000.f })
 		{
@@ -214,8 +244,7 @@ int main(int argc, char** argv)
 		for (double white : { 80., 160., 203., 300., 480. })
 		{
 			const auto copy = screenshot::EncodeSdr(highlights, white);
-			Check(fpng::fpng_decode_memory(copy.data(), static_cast<std::uint32_t>(copy.size()), decoded,
-			                               width, height, channels, 3) == 0, "SDR highlights failed to decode");
+			decoded = Decode16(copy, 4, 1);
 			for (size_t i = 0; i < 12; i += 3)
 			{
 				Check(decoded[i] == decoded[i + 1] && decoded[i] == decoded[i + 2], "Tinted highlights");

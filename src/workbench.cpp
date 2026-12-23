@@ -199,12 +199,15 @@ static std::optional<StartupOptions> ReadStartupOptions(int argument_count, LPWS
 	const bool render =
 		(arguments && argument_count == 3 &&
 	     (std::wstring(arguments[1]) == L"--render-small" || std::wstring(arguments[1]) == L"--render-small-profiles" ||
-	      std::wstring(arguments[1]) == L"--render-srgb-clamp" ||
+	      std::wstring(arguments[1]) == L"--render-hdr-to-sdr" ||
+	      std::wstring(arguments[1]) == L"--render-srgb-clamp" || std::wstring(arguments[1]) == L"--render-dithering" ||
 	      std::wstring(arguments[1]) == L"--render-sidebar" ||
 	      std::wstring(arguments[1]) == L"--render-sidebar-collapsed" ||
 	      std::wstring(arguments[1]) == L"--render-mixer" || std::wstring(arguments[1]) == L"--render-gamut")) ||
 		arguments && argument_count == 3 &&
 			(std::wstring(arguments[1]) == L"--render-saturation" ||
+	         std::wstring(arguments[1]) == L"--render-hdr-to-sdr" ||
+	         std::wstring(arguments[1]) == L"--render-contrast" ||
 	         std::wstring(arguments[1]) == L"--render-split-toning" ||
 	         std::wstring(arguments[1]) == L"--render-matrix-preview" ||
 	         std::wstring(arguments[1]) == L"--render-preview" || std::wstring(arguments[1]) == L"--render-hdr" ||
@@ -258,7 +261,7 @@ static std::optional<StartupOptions> ReadStartupOptions(int argument_count, LPWS
 	}
 	surface_ui_test =
 		surfaces96 || (arguments && argument_count == 2 && std::wstring(arguments[1]) == L"--self-test-surfaces");
-	preset_ui_test = tray_startup_test || tray_benchmark || benchmark || surface_ui_test || effect_ui_test ||
+	preset_ui_test = control_fixture || tray_startup_test || tray_benchmark || benchmark || surface_ui_test || effect_ui_test ||
 	                 profile_ui_test ||
 	                 (arguments && argument_count == 2 && std::wstring(arguments[1]) == L"--self-test-preset-ui");
 	if (arguments && argument_count == 3 && std::wstring(arguments[1]) == L"--idle-probe")
@@ -298,7 +301,7 @@ static bool RegisterWindowClasses()
 	WNDCLASSW main {};
 	main.hInstance = app_instance;
 	main.lpfnWndProc = MainWindowProc;
-	main.lpszClassName = L"LutWorkbenchPreview";
+	main.lpszClassName = control_fixture ? L"MonitorMageControlTest" : L"LutWorkbenchPreview";
 	main.hCursor = preview.hCursor;
 	main.hIcon = LoadIconW(app_instance, MAKEINTRESOURCEW(IDI_LUT_ACTIVE));
 	main.hbrBackground = ui::BackgroundBrush();
@@ -322,14 +325,14 @@ static bool CreateMainWindow()
 		DestroyWindow(probe);
 	}
 	RECT rect { 0, 0, ScaleForDpi(CLIENT_WIDTH), ScaleForDpi(CLIENT_HEIGHT) };
-	constexpr DWORD WINDOW_STYLE = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+	constexpr DWORD WINDOW_STYLE = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
 	ui::AdjustThemedWindowRect(rect, static_cast<UINT>(dpi));
 	const int width = rect.right - rect.left, height = rect.bottom - rect.top;
 	const int x =
 		monitor_info.rcWork.left + std::max(0L, (monitor_info.rcWork.right - monitor_info.rcWork.left - width) / 2);
 	const int y =
 		monitor_info.rcWork.top + std::max(0L, (monitor_info.rcWork.bottom - monitor_info.rcWork.top - height) / 2);
-	main_window = CreateWindowExW(0, L"LutWorkbenchPreview", L"MonitorMage - live contrast and HDR correction",
+	main_window = CreateWindowExW(0, control_fixture ? L"MonitorMageControlTest" : L"LutWorkbenchPreview", L"MonitorMage - live contrast and HDR correction",
 	                              WINDOW_STYLE, x, y, width, height, nullptr, nullptr, app_instance, nullptr);
 	return main_window != nullptr;
 }
@@ -579,6 +582,24 @@ static HWND PrepareRenderScene(const StartupOptions& options)
 		corrections_requested = true;
 		RefreshInterface();
 	}
+	if (options.render_mode == L"--render-hdr-to-sdr")
+	{
+		selected_effect = effect::HdrToSdr;
+		RefreshInterface();
+	}
+	if (options.render_mode == L"--render-contrast")
+	{
+		selected_effect = effect::ContrastCurves;
+		auto& look = CurrentPreset(preset_role::Look).current;
+		look.ContrastEnabled = look.Adjustments.ToneEnabled = true;
+		look.Contrast = 20;
+		look.Pivot = 40;
+		look.Adjustments.Shadows = -25;
+		look.Adjustments.Highlights = 25;
+		corrections_requested = true;
+		LoadPresetControls();
+		RefreshInterface();
+	}
 	if (options.render_mode == L"--render-split-toning")
 	{
 		selected_effect = effect::SplitToning;
@@ -717,6 +738,16 @@ static HWND PrepareRenderScene(const StartupOptions& options)
 		if (!target)
 			return nullptr;
 	}
+	if (options.render_mode == L"--render-hdr-to-sdr")
+	{
+		selected_effect = effect::HdrToSdr;
+		RefreshInterface();
+	}
+	if (options.render_mode == L"--render-dithering")
+	{
+		selected_effect = effect::Dithering;
+		RefreshInterface();
+	}
 	if (options.render_mode == L"--render-srgb-clamp")
 	{
 		selected_effect = effect::SrgbClamp;
@@ -840,7 +871,7 @@ static int RunSelectedMode(const StartupOptions& options, std::chrono::steady_cl
 			return 1;
 		}
 	}
-	else if (render_only || !start_minimized || !tray_installed)
+	else if (render_only || (!command_start && !start_minimized) || !tray_installed)
 	{
 		ShowWindow(main_window, show);
 		UpdateWindow(main_window);
@@ -855,6 +886,21 @@ int WINAPI wWinMain(HINSTANCE app, HINSTANCE, PWSTR, int show)
 	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 	int argument_count = 0;
 	LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &argument_count);
+	if (arguments && argument_count == 5 && std::wstring(arguments[1]) == L"--depth-guard")
+		return DepthGuard(arguments[2], arguments[3], wcstoul(arguments[4], nullptr, 10));
+	if (arguments && argument_count >= 2)
+	{
+		if (std::wstring(arguments[1]) == L"--self-test-control-client" && argument_count >= 3)
+		{
+			control_fixture = true;
+			const int test = ControlClient(argument_count - 1, arguments + 1);
+			return test < 0 ? 2 : test;
+		}
+		control_fixture = std::wstring(arguments[1]) == L"--self-test-control-host" && argument_count == 2;
+		command_start = std::wstring(arguments[1]) == L"--control-start" && argument_count == 2;
+		const int result = ControlClient(argument_count, arguments);
+		if (result >= 0) return result;
+	}
 	if (const auto tool_result = RunCommandLineTool(argument_count, arguments))
 		return *tool_result;
 	const auto parsed_options = ReadStartupOptions(argument_count, arguments);
@@ -871,7 +917,7 @@ int WINAPI wWinMain(HINSTANCE app, HINSTANCE, PWSTR, int show)
 	if (GetLastError() == ERROR_ALREADY_EXISTS)
 	{
 		HWND existing = FindWindowW(L"LutWorkbenchPreview", nullptr);
-		if (existing)
+		if (existing && !command_start)
 		{
 			ShowWindow(existing, SW_SHOW);
 			SetForegroundWindow(existing);
@@ -879,7 +925,11 @@ int WINAPI wWinMain(HINSTANCE app, HINSTANCE, PWSTR, int show)
 		CloseHandle(mutex);
 		return 0;
 	}
-	defer_editor = options.tray_startup_test || options.tray_benchmark ||
+	// Only the editor gets an earlier sign-out notification. The recovery
+	// processes keep Windows' default 0x280 so they can service its stop requests.
+	if (!render_only && !SetProcessShutdownParameters(0x300, 0))
+		OutputDebugStringW(L"MonitorMage could not set the shutdown order.\n");
+	defer_editor = control_fixture || command_start || options.tray_startup_test || options.tray_benchmark ||
 	               !render_only && GetPrivateProfileIntW(L"Startup", L"Minimized", 0, SettingsFilePath().c_str()) == 1;
 	const DWORD setup_fault_start = options.benchmark ? ProcessPageFaults() : 0;
 	const auto setup_start = std::chrono::steady_clock::now();
@@ -893,6 +943,17 @@ int WINAPI wWinMain(HINSTANCE app, HINSTANCE, PWSTR, int show)
 		StartWatchingForegroundProgram();
 	if (!render_only)
 		TurnOnCorrections();
+	if (control_fixture)
+	{
+		profile_configuration.Rules = { { L"C:\\Tests\\TrayGame.exe", PresetFolder(preset_role::Look) / L"B.lutpreset",
+		                               applications::Action::Look } };
+		control_ready = true;
+		SetTimer(main_window, 4567, 45000, [](HWND window, UINT, UINT_PTR, DWORD) { DestroyWindow(window); });
+		const auto result = RunMessageLoop();
+		CleanPresetUiTest();
+		return result;
+	}
+	control_ready = !render_only;
 	const int exit_code = RunSelectedMode(options, setup_start, setup_fault_start, show);
 	CloseHandle(mutex);
 	return exit_code;

@@ -1161,6 +1161,14 @@ int CaptionHitTest(HWND window, POINT point)
 	GetWindowRect(window, &rect);
 	point.x -= rect.left;
 	point.y -= rect.top;
+	if ((GetWindowLongPtrW(window, GWL_STYLE) & WS_THICKFRAME) && !IsZoomed(window))
+	{
+		const int edge = ScaleForDpi(window, 4);
+		const bool left = point.x < edge, right = point.x >= rect.right - rect.left - edge;
+		if (point.y < edge) return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
+		if (point.y >= rect.bottom - rect.top - edge) return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
+		if (left || right) return left ? HTLEFT : HTRIGHT;
+	}
 	if (point.y < 0 || point.y >= ScaleForDpi(window, 36))
 		return HTCLIENT;
 	if (point.x >= rect.right - rect.left - ScaleForDpi(window, 44))
@@ -2529,6 +2537,21 @@ bool HandleThemeMessage(HWND window, UINT message, WPARAM w_param, LPARAM l_para
 				DrawThemedComboItem(window, item);
 				result = TRUE;
 				return true;
+			}
+			break;
+		case WM_GETMINMAXINFO:
+			if ((GetWindowLongPtrW(window, GWL_STYLE) & WS_THICKFRAME) && GetPropW(window, L"MonitorMagePreferredSize"))
+			{
+				// Our custom frame has no invisible resize margins to push off-screen.
+				MONITORINFO info { sizeof(info) };
+				if (GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &info))
+				{
+					auto& limits = *reinterpret_cast<MINMAXINFO*>(l_param);
+					limits.ptMaxPosition = { info.rcWork.left - info.rcMonitor.left, info.rcWork.top - info.rcMonitor.top };
+					limits.ptMaxSize = { info.rcWork.right - info.rcWork.left, info.rcWork.bottom - info.rcWork.top };
+					result = 0;
+					return true;
+				}
 			}
 			break;
 		case WM_NCCALCSIZE:

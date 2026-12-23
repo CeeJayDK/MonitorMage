@@ -39,6 +39,7 @@
 #include "tray_popup.h"
 #include "app_icons.h"
 #include "app_version.h"
+#include "dithering.h"
 #include "app_settings.h"
 #include "night_outputs.h"
 #include <map>
@@ -53,7 +54,7 @@ namespace app
 constexpr int SIDEBAR_WIDTH = 208; // Keep the longest effect names readable.
 constexpr int PANE_OFFSET = SIDEBAR_WIDTH - 186;
 constexpr int CLIENT_WIDTH = 768 + PANE_OFFSET;
-constexpr int CLIENT_HEIGHT = 576;
+constexpr int CLIENT_HEIGHT = 612;
 constexpr UINT MESSAGE_TRAY = WM_APP + 1;
 constexpr UINT MESSAGE_FOREGROUND = WM_APP + 2;
 constexpr int ID_EFFECT_LIST = 101, ID_CONTRAST = 102, ID_PIVOT = 103, ID_WHITE = 104, ID_GAMMA = 105;
@@ -72,7 +73,8 @@ constexpr int ID_SETTINGS_PAGE = 125, ID_FONT_CHOICE = 126, ID_CURVE_CHANNEL = 1
 constexpr int ID_TOGGLE_WINDOWS_HDR = 130;
 constexpr int ID_MONITOR_STATUS = 131;
 constexpr int ID_OUTPUT_INFO = 139;
-constexpr int ID_CLAMP_MODE = 173, ID_CLAMP_IMPORT = 174, ID_DISPLAY_PRESET = 175;
+constexpr int ID_CLAMP_MODE = 173, ID_CLAMP_IMPORT = 174, ID_DISPLAY_PRESET = 175, ID_PANEL_MODE = 176;
+constexpr int ID_VIRTUAL_HDR_SETUP = 181, ID_DISPLAY_TESTS = 182, ID_OUTPUT_DEPTH = 183;
 constexpr int ID_COLOR_FILTER_CHOICE = 142, ID_COLOR_FILTER_SETTINGS = 143;
 constexpr UINT_PTR TIMER_COLOR_FILTER = 907;
 constexpr UINT_PTR TIMER_NIGHT = 908;
@@ -91,6 +93,11 @@ constexpr int ID_MONITOR_PROFILE = 138;
 constexpr int ID_WEBSITE_LINK = 153;
 constexpr int ID_START_WITH_WINDOWS = 134;
 constexpr int ID_START_MINIMIZED = 154;
+constexpr int ID_EXPORT_DIAGNOSTICS = 159;
+constexpr UINT_PTR TIMER_CLAMP_SAMPLE = 913;
+void WatchClamp();
+void SampleClamp();
+void ExportDiagnostics();
 constexpr int ID_SAVE_DIAGNOSTICS = 155;
 constexpr int ID_SCREENSHOT = 156, ID_SCREENSHOT_SETTINGS = 157;
 constexpr int ID_EFFECTS_POWER = 158;
@@ -132,12 +139,40 @@ inline HWND settings_button, font_choice, font_label, curve_channel, import_butt
 inline HWND hdr_button, power_button, monitor_tips, info_button;
 inline HWND monitor_settings_button;
 inline HWND version_label, startup_control, start_minimized_control, diagnostics_control;
-inline HWND screenshot_settings_button;
+inline HWND display_tests_button, screenshot_settings_button, export_diagnostics_button;
 inline HWND filter_choice, filter_settings_button, correction_note;
 inline windows_controls::State filter_state;
 inline night::Settings night_config;
 inline std::map<std::wstring, clamp::Config> clamp_configs;
-inline HWND clamp_mode, clamp_import, clamp_note;
+struct PanelConfig
+{
+	bool enabled = false;
+	hdr_to_sdr::Target target = hdr_to_sdr::Target::Srgb;
+};
+inline std::map<std::wstring, PanelConfig> panel_configs;
+hdr_to_sdr::Target PanelForOutput(const live::Output&);
+void TogglePanel();
+void ChangePanelMode(int index);
+constexpr int ID_DITHER_MODE = 177, ID_DITHER_OTHER = 178, ID_DITHER_TEST = 179, ID_DITHER_BLIND = 180;
+constexpr UINT_PTR TIMER_DITHER = 914, TIMER_DITHER_STATUS = 915;
+void SampleDitherStatus();
+void RefreshGradientFrame();
+void ChooseOutputDepth();
+int DepthGuard(const wchar_t* token, const wchar_t* key, DWORD parent);
+inline HWND output_depth, dither_label, compare_label, dither_mode, dither_other, dither_note, dither_test, dither_blind;
+inline std::map<std::wstring, dither::Config> dither_configs;
+void SyncDithering();
+void StopDithering();
+void DitherDisplayChanged();
+bool AnyDithering();
+bool DitherActive();
+dither::Config SelectedDither();
+void ChangeDither(int command);
+void RefreshDither();
+void StartDitherTest(bool blind);
+void PollDitherTest(bool cancel);
+LRESULT PreviewDither(WPARAM, LPARAM);
+inline HWND virtual_hdr_setup, panel_mode, clamp_mode, clamp_import, clamp_note;
 clamp::Config ClampForOutput(const live::Output&);
 void ToggleClamp();
 void ChangeClampMode();
@@ -178,6 +213,15 @@ inline std::vector<int> effect_order { effect::ContrastCurves, effect::ColorBala
 	                                   effect::Levels,         effect::ShadowsHighlights, effect::CustomCurves,
 	                                   effect::Imported1dLut, effect::SplitToning, effect::HdrGamma };
 inline applications::Configuration profile_configuration;
+inline bool control_fixture = false;
+inline bool pinned_profile = false, command_start = false, control_ready = false;
+inline applications::Rule forced_rule;
+inline HWND remote_button;
+constexpr int ID_REMOTE = 184;
+int ControlClient(int count, LPWSTR* args);
+LRESULT ControlMessage(const COPYDATASTRUCT* data);
+void OpenRemote();
+void CloseRemote();
 inline applications::Focus foreground_program;
 inline applications::Action profile_action = applications::Action::Look;
 inline HWINEVENTHOOK foreground_hook = nullptr;
@@ -319,6 +363,7 @@ void FlushPresetAutosave();
 void OnPresetEdited(int preset_role);
 void PresetFileDialog(bool save_as);
 bool ConfirmExit();
+bool SaveSessionDrafts();
 
 // ---- app_hotkey.cpp ----
 
@@ -330,7 +375,7 @@ void LoadAndBindHotkey();
 void InitializeScreenshots();
 void ShowScreenshotSettings();
 HWND PreviewScreenshotSettings();
-void TakeScreenshot();
+bool TakeScreenshot();
 bool HandleScreenshotMessage(UINT message, WPARAM w_param);
 void StopScreenshots();
 std::wstring ScreenshotShortcutName();
@@ -410,6 +455,7 @@ MonitorGeometry CalculateMonitorGeometry(HWND hwnd);
 RECT CurvePlotRect(HWND hwnd);
 RECT GraphUpdateBounds(HWND hwnd);
 void InvalidateGraph();
+void ReleaseCurveResources();
 LRESULT CALLBACK CurveWindowProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM l_param);
 
 // ---- app_main_window.cpp ----

@@ -1,5 +1,21 @@
 MonitorMage - beta test steps
-Development build 0.136.0
+Development build 0.156.0
+
+OPTIONAL RECOVERY CHECK
+1. Save your other work first. Turn Autosave off. Change a look and leave
+   the change unsaved. Note the slider value.
+2. Sign out of Windows and sign in again. Open MonitorMage.
+3. Check that the original look is unchanged. Choose the Recovered copy
+   from the list and compare its slider with the value you noted.
+
+TRY CONTRAST CURVES
+1. Set Shadows to -25% and Highlights to +25%. Move Contrast between
+   -50% and +50%. Shadows and Highlights should stay where you left them.
+2. Try Pivot with positive and negative Contrast. Moving it to the right
+   should brighten the picture in both cases.
+3. Turn Contrast curves off and on. Check that all four settings return.
+4. Save the look with Save as, choose a different look, then switch back.
+   Check the four percentages and compare the picture.
 
 Try the sections that match how you normally use your computer. You do not
 need a second monitor or an HDR display to help test.
@@ -14,7 +30,9 @@ the look and that your screen goes back to its original colors after Exit.
    Turn it off again and try Reset. It should stay off. Turn Contrast
    back on and use the Effects switch to pause and resume your look.
    Press Ctrl+Shift+Print Screen or choose Take screenshot from the tray
-   menu. Open the saved file and check that it includes your look.
+   menu. Open Pictures > Monitor Mage or your chosen folder. Check the
+   saved picture includes your look and is not black. Repeat on the desktop
+   with the mouse moving. Listen for the shutter after each save.
 
    Open Settings, then Screenshots. Check Also save the original for
    comparison and choose Save. Capture a moving scene with Gentle contrast.
@@ -128,3 +146,114 @@ EXPERIMENTAL SRGB CLAMP
    in SDR. Check that its settings are remembered after restarting MonitorMage.
 
 If your display already limits ordinary SDR colors to sRGB, skip this test.
+
+OPTIONAL TEST FOR AN SDR SCREEN ALREADY RECEIVING HDR
+
+1. Skip this test on a real HDR screen. Follow HDR TO SDR in the readme.
+2. Compare gray patches, a colorful picture and bright clouds with the
+   correction on and off. Check that Bypass look keeps the correction on.
+3. Restart MonitorMage. Check the same screen and color mode are selected.
+4. Switch Windows HDR off and back on. Check the correction pauses and
+   resumes. Exit MonitorMage and check the previous picture returns.
+
+MOVING THE EDITOR
+
+1. With the editor active, press Windows + Left, then Windows + Right.
+   Check that the window snaps and the controls are reachable.
+2. If you have two screens in Extend mode, use Windows + Shift + Left or
+   Right. Check that the editor changes screens and keeps its selection.
+3. Open the editor from the tray on the other screen. Check that it moves
+   there. Compare the connection names in the list below the graph.
+
+VIRTUAL HDR SETUP (OPTIONAL)
+
+1. Read VIRTUAL_HDR.txt, including recovery. Have a working second screen
+   available. Skip installation if you already have an override.
+2. Open HDR to SDR > Virtual HDR Setup... Check the connections. Cancel
+   before installation and confirm that the displays have not changed.
+3. On a suitable spare SDR screen only, follow one setup method. After
+   restarting check Windows HDR, resolution, refresh rate and sound.
+4. Try a game. Check that normal SDR returns when you turn Windows HDR off.
+5. Follow the undo steps for your chosen method. Confirm that your previous
+   modes and any unrelated screen settings are intact after restarting.
+
+
+DITHERING (OPTIONAL, NVIDIA)
+
+1. Select one screen in Extend mode. Open Corrections > Dithering.
+   Check that three gray gradients replace the graph. Switch to Color
+   balance and back. The gradients should replace all the color patches.
+   With master power and Dithering on, choose Disabled, then 8-bit temporal.
+   Check that Current follows Mode. Changing Compare with should leave
+   Current alone. Turn Dithering off and check the original mode returns.
+   Click Test modes. Check that the gradients appear on that screen only.
+   Click the mode and bit buttons. Click Cancel to restore the previous mode.
+   Repeat with keyboard shortcuts. Check the preview for bands in both modes.
+2. Move the mouse over the gradients. Check for a normal arrow pointer.
+   Press X for Disabled, D to change dithering depth and 1 to 5 to try
+   patterns. Press Esc. Check that your previous picture returns.
+3. Compare 8-bit temporal with Disabled using Blind A/B. Switch with Space or click A and B.
+   Press Enter to reveal both names by switching sides, then press Enter
+   again on the side you prefer. Check that the switch turns on.
+4. Check the choice after restarting. Try the other screen or change HDR
+   if available. Return to the original screen and mode to verify the choice.
+5. Start another test and switch windows to cancel. Turn Dithering off and
+   check that your original driver setting returns.
+
+
+VIRTUAL HDR PROFILE HANDOFF (OPTIONAL)
+
+1. If you have the original Samsung test profile, note its name in Windows.
+   Turn Dithering on and select HDR to SDR > sRGB on that same screen.
+2. Enable HDR to SDR. Check that the page says your saved profile will
+   return. Switch color modes and return to sRGB. Dithering should stay on.
+3. Turn the correction off and confirm Windows shows the saved profile
+   again. Repeat with Exit. The original picture may already be corrected.
+4. If you have a different HDR calibration profile on a Virtual HDR screen,
+   check that MonitorMage leaves it selected and pauses just the conversion.
+   Check that master power and Dithering stay on.
+
+
+DISPLAY TESTS
+
+1. Open Settings > Display tests... and check the screen name.
+2. Try pages 1 to 4, then H twice and Esc. Confirm no settings changed.
+3. Run MonitorMage Display Tests.exe directly. With two screens in Extend
+   mode, press M and compare the patterns. Press Tab to move between them.
+4. Check that the labels fit and the gamma lines are sharp up close at
+   native resolution. If reporting a problem, include Windows scaling,
+   screen resolution and the page number.
+
+Returning to SDR (only if you already use Virtual HDR)
+1. Select the Virtual HDR screen. Leave master power on. Turn off Effects,
+   Night light and sRGB clamp for this comparison.
+2. With Windows HDR off, open Display Tests. Check how the dark and light
+   squares look from your usual seat.
+3. Close the test. Turn on Windows HDR, then enable HDR to SDR with sRGB.
+4. Turn Windows HDR off and wait a few seconds. Open the same test.
+   Check that the contrast looks like step 2 and the other screen stayed
+   unchanged. Leave HDR to SDR enabled. It should pause by itself.
+5. Repeat using Windows Settings to change HDR instead of the sun icon.
+
+OUTPUT DEPTH (OPTIONAL, NVIDIA)
+
+1. Open Corrections > Dithering > Output depth... Note the current depth
+   and which option is selected. Cancel. Check that the picture stays put.
+2. Try another supported depth. Wait without clicking for 20 seconds.
+   Reopen Output depth... and check the previous setting returned.
+3. Repeat with Keep if the picture is stable. Check the depth again, then
+   compare gradients with different dithering modes.
+4. Restore the original depth and dithering settings. Check the other
+   display stayed unchanged.
+
+KEYBOARD AND PHONE CONTROLS
+
+1. Exit MonitorMage. Start a look with a shortcut from CONTROLS.txt.
+   Check that the editor stays hidden. Cycle in both directions in a game.
+2. Pin two looks. Try --next-favorite and --previous-favorite. Make sure
+   the game keeps focus. Check that unsaved edits survive a round trip.
+3. Open Settings > Remote... and pair on a trusted network. Check that an
+   incorrect code fails. Compare the selected look in both directions.
+4. With Autosave off, try the sliders, power and bypass. Check that the
+   page follows keyboard changes. Close Remote and confirm the phone
+   loses control. Restart MonitorMage and check that Remote stays off.

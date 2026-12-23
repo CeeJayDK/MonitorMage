@@ -1,4 +1,7 @@
 #include "live_lut.h"
+#include "virtual_hdr_registry.h"
+#include <filesystem>
+#include "diagnostics.h"
 #include "app_settings.h"
 #include "color_math.h"
 #include "mhc_backend.h"
@@ -92,7 +95,6 @@ bool LegacyHdrFlagReliable()
 	return query && query(&info) == 0 && info.dwBuildNumber < 22000;
 }
 
-bool diagnostics_enabled = false;
 
 struct Snapshot
 {
@@ -250,10 +252,14 @@ int RestoreSnapshot(const Snapshot& snapshot, Shared* shared)
 	if (shared->mhc_backend)
 	{
 		auto& recovery = *reinterpret_cast<mhc::Recovery*>(reinterpret_cast<unsigned char*>(shared) + sizeof(Shared));
+		// Let Windows load the neutral SDR transform in the helper, off the UI thread.
+		// Restore rechecks the physical connection and profile ownership afterwards.
+		if (recovery.neutral_sdr_recovery && recovery.activated) Sleep(750);
 		const auto profile_begin = GetTickCount64();
 		const bool owned = mhc::Restore(recovery);
 		recovery.timing.profile_ms = GetTickCount64() - profile_begin;
 		if (!owned) return 10;
+		if (recovery.neutral_sdr_recovery) return 0; // No gamma writes during a neutral handoff.
 		const auto gamma_begin = GetTickCount64();
 		const auto output = FindOutputForSnapshot(snapshot);
 		if (output.name.empty()) return 11;
@@ -318,6 +324,31 @@ std::wstring DisplayTargetsFromIdentity(const std::wstring& mode)
 }
 }
 
+static bool HasVirtualHdr(const std::wstring& path)
+{
+	const auto first = path.find(L'#'), second = path.find(L'#', first + 1), third = path.find(L'#', second + 1);
+	if (first == path.npos || second == path.npos || third == path.npos) return false;
+	const auto key = L"SYSTEM\\CurrentControlSet\\Enum\\DISPLAY\\" + path.substr(first + 1, second - first - 1) +
+		L"\\" + path.substr(second + 1, third - second - 1) + L"\\Device Parameters";
+	virtual_hdr::Key device;
+	return RegOpenKeyExW(HKEY_LOCAL_MACHINE, key.c_str(), 0, KEY_QUERY_VALUE, &device.value) == ERROR_SUCCESS &&
+	       virtual_hdr::Recognized(device.value);
+}
+
+static std::wstring DisplayLabel(const DISPLAYCONFIG_TARGET_DEVICE_NAME& target, bool virtual_hdr)
+{
+	std::wstring label = target.monitorFriendlyDeviceName;
+	switch (target.outputTechnology)
+	{
+		case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EXTERNAL: label += L" DP"; break;
+		case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_HDMI: label += L" HDMI"; break;
+		case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DVI: label += L" DVI"; break;
+		default: break;
+	}
+	if (virtual_hdr) label += L" [Virtual HDR]";
+	return label;
+}
+
 std::vector<Output> ActiveOutputs()
 {
 	for (int attempt = 0; attempt < 5; ++attempt)
@@ -371,7 +402,9 @@ std::vector<Output> ActiveOutputs()
 			const auto index = static_cast<size_t>(at - list.begin());
 			if (!at->label.empty())
 				at->label += L" + ";
-			at->label += target.monitorFriendlyDeviceName;
+			const bool virtual_hdr = HasVirtualHdr(target.monitorDevicePath);
+			at->virtual_hdr = identities[index].empty() && virtual_hdr;
+			at->label += DisplayLabel(target, virtual_hdr);
 			// Resolution/refresh changes matter even when SDR/HDR flags stay the
 			// same. Keep them inside the final field so physical monitor keys
 			// and saved Night light exclusions remain independent of the mode.
@@ -509,10 +542,32 @@ double EvaluateOutputCode(double code, int channel, const Output& output, const 
 	return warm(code);
 }
 
+// Keep the panel encoding out of screenshots and the fallback gamma ramp.
+std::array<std::vector<double>, 3> BuildPanelCurves(const Output& output, const Settings& settings)
+{
+	if (!output.hdr || settings.Panel == hdr_to_sdr::Target::Off)
+		throw std::invalid_argument("HDR to SDR requires HDR output");
+	const auto encoding = settings.Panel == hdr_to_sdr::Target::AdobeRgb ?
+		hdr_to_sdr::Encoding::AdobeRgb : hdr_to_sdr::Encoding::Srgb;
+	std::array<std::vector<double>, 3> curves;
+	for (int c = 0; c < 3; ++c)
+	{
+		auto& curve = curves[c];
+		curve.resize(4096);
+		for (size_t i = 0; i < curve.size(); ++i)
+		{
+			const double pq = static_cast<double>(i) / (curve.size() - 1);
+			const double adjusted = EvaluateOutputCode(pq, c, output, settings);
+			curve[i] = hdr_to_sdr::MapPq(adjusted, output.white, encoding);
+		}
+	}
+	return curves;
+}
+
 Ramp BuildGammaRamp(const Ramp& baseline, const Output& output, const Settings& settings)
 {
 	color::RequireRange(settings.NightWarmth, 0, 1);
-	color::RequireRange(settings.Contrast, -.25, .25);
+	color::RequireRange(settings.Contrast, -.50, .50);
 	color::RequireRange(settings.Pivot, .2, .8);
 	color::RequireRange(settings.Gamma, 1, 4);
 	color::Validate(settings.Adjustments);
@@ -585,6 +640,8 @@ struct Session::Impl
 	mhc::Prepared gamut_profile;
 	std::string gamut_issue;
 	int gamut_strength = -1;
+	hdr_to_sdr::Target panel = hdr_to_sdr::Target::Off;
+	double panel_white = 0;
 	bool sdr_clamp = false;
 	clamp::Config clamp_config;
 	ULONGLONG profile_write = 0;
@@ -612,7 +669,7 @@ struct Session::Impl
 
 void SetDiagnosticsEnabled(bool enabled)
 {
-	diagnostics_enabled = enabled;
+	diagnostics::Enable(enabled);
 }
 
 void RemoveSessionLogs(const std::wstring& log_base)
@@ -638,6 +695,16 @@ bool Session::HasSameDisplayMode(const Output& output) const
 	return IsActive() && output.identity == _impl->snapshot.identity && output.name == _impl->output.name;
 }
 
+bool Session::IsPanelActive() const
+{
+	return IsActive() && _impl->view->shared->mhc_backend && _impl->panel != hdr_to_sdr::Target::Off;
+}
+
+bool Session::HasPreviousPanelProfile() const
+{
+	return IsPanelActive() && _impl->gamut_profile.previous_panel_profile;
+}
+
 bool Session::IsGamutActive() const
 {
 	return IsActive() && _impl->view->shared->mhc_backend && !_impl->sdr_clamp && _impl->gamut_strength > 0;
@@ -646,6 +713,40 @@ bool Session::IsGamutActive() const
 bool Session::IsClampActive() const
 {
 	return IsActive() && _impl->view->shared->mhc_backend && _impl->sdr_clamp;
+}
+
+void Session::LogClampSample(bool include_matrix) const noexcept
+{
+	if (!diagnostics::enabled || !IsClampActive())
+		return;
+	try
+	{
+		const auto* shared = _impl->view->shared;
+		const auto& state = *reinterpret_cast<const mhc::Recovery*>(
+			reinterpret_cast<const unsigned char*>(shared) + sizeof(Shared));
+		if (include_matrix)
+		{
+			const auto& p = _impl->gamut_profile.panel_primaries;
+			diagnostics::Record("Clamp panel=", diagnostics::Panel(_impl->clamp_config.Mode),
+				" target=sRGB source=", state.source, " original_scope=", state.original_scope,
+				" previous_user_profile=", state.previous_user[0] != 0);
+			diagnostics::Record("xy R ", p.red.x, " ", p.red.y, " G ", p.green.x, " ", p.green.y,
+				" B ", p.blue.x, " ", p.blue.y, " W ", p.white.x, " ", p.white.y);
+			for (const auto& row : _impl->gamut_profile.clamp_matrix)
+				diagnostics::Record("MHC2 XYZ row ", row[0], " ", row[1], " ", row[2]);
+		}
+		const auto selection = mhc::InspectSelection(state);
+		DC dc(_impl->output.name);
+		Ramp observed {};
+		const bool readable = dc.handle && GetDeviceGammaRamp(dc.handle, &observed);
+		diagnostics::Record("Clamp age_ms=", GetTickCount64() - _impl->profile_write,
+			" slot=", static_cast<LONG>(state.current_slot), " profile=", selection,
+			" GDI_delta_from_baseline=", readable ? static_cast<int>(MaxRampDifference(observed, _impl->baseline)) : -1);
+	}
+	catch (const std::exception& error)
+	{
+		diagnostics::Record("Clamp observation failed ", error.what());
+	}
 }
 
 static bool SameClamp(const clamp::Config& a, const clamp::Config& b)
@@ -657,7 +758,8 @@ static bool SameClamp(const clamp::Config& a, const clamp::Config& b)
 
 static bool WantsMhc(const Output& output, const Settings& settings)
 {
-	return (!output.hdr && settings.SrgbClamp) || (output.hdr && !settings.Bypass && settings.GamutExpansion > 0);
+	return (output.hdr && settings.Panel != hdr_to_sdr::Target::Off) ||
+	       (!output.hdr && settings.SrgbClamp) || (output.hdr && !settings.Bypass && settings.GamutExpansion > 0);
 }
 
 std::string Session::GamutIssue() const
@@ -705,6 +807,9 @@ void Session::Start(const Output& requested, const Settings& settings, bool rese
 	if (!dc.handle || !GetDeviceGammaRamp(dc.handle, &session->snapshot.baseline))
 		throw Error(Failure::Temporary, "Cannot capture baseline calibration");
 	const Ramp captured = session->snapshot.baseline;
+	if (settings.neutral_sdr_recovery && (!output.virtual_hdr || output.hdr || !output.safe ||
+	    !settings.SrgbClamp || settings.Clamp.Mode != 3 || !IsNeutralRamp(captured)))
+		throw std::runtime_error("SDR recovery skipped to preserve the current calibration");
 	const Ramp* carried = &_previous_correction;
 	if (_pending_carry && MaxRampDifference(captured, *_pending_carry) <= 2) carried = _pending_carry.get();
 	session->baseline = CompositionBaseline(captured, output, _check_carry_over ? carried : nullptr,
@@ -733,6 +838,9 @@ void Session::Start(const Output& requested, const Settings& settings, bool rese
 	const bool gamut_backend = WantsMhc(output, settings);
 	session->sdr_clamp = !output.hdr && settings.SrgbClamp;
 	session->clamp_config = settings.Clamp;
+	if (settings.SrgbClamp)
+		diagnostics::Record("Clamp requested panel=", diagnostics::Panel(settings.Clamp.Mode), " HDR=", output.hdr);
+	session->panel = output.hdr ? settings.Panel : hdr_to_sdr::Target::Off;
 	static LONG serial = 0;
 	const auto key = std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()) + L"-" +
 	                 std::to_wstring(InterlockedIncrement(&serial));
@@ -754,13 +862,17 @@ void Session::Start(const Output& requested, const Settings& settings, bool rese
 		auto& recovery = *reinterpret_cast<mhc::Recovery*>(reinterpret_cast<unsigned char*>(session->view->shared) + sizeof(Shared));
 		try
 		{
-			session->gamut_profile = mhc::Prepare(output.name, recovery, session->sdr_clamp ? &settings.Clamp : nullptr);
+			if (session->panel != hdr_to_sdr::Target::Off) hdr_to_sdr::ValidatePanelWhite(output.white);
+			session->gamut_profile = mhc::Prepare(output.name, recovery, session->sdr_clamp ? &settings.Clamp : nullptr,
+			                                     session->panel != hdr_to_sdr::Target::Off, output.label, settings.neutral_sdr_recovery);
 			session->view->shared->mhc_backend = 1;
 		}
 		catch (const std::exception& error)
 		{
+			if (settings.neutral_sdr_recovery) throw;
 			// Unsupported HDR/profile configurations keep the ordinary curves.
 			session->gamut_issue = error.what();
+			diagnostics::Record("Profile unavailable ", error.what());
 		}
 	}
 	if (own_carry_over || reset_to_identity)
@@ -807,7 +919,10 @@ void Session::Update(const Output& output, const Settings& settings, bool recove
 		throw Error(Failure::Temporary, "Display mode changed; re-enable after checking the new configuration");
 	if (WaitForSingleObject(_impl->child.handle, 0) != WAIT_TIMEOUT)
 		throw std::runtime_error("Recovery helper stopped; disabling corrections");
-	const bool clamp_changed = !output.hdr && !SameClamp(settings.Clamp, _impl->clamp_config);
+	const bool convert = output.hdr && settings.Panel != hdr_to_sdr::Target::Off;
+	const bool clamp_changed = (!output.hdr && !SameClamp(settings.Clamp, _impl->clamp_config)) ||
+	                           convert != (_impl->panel != hdr_to_sdr::Target::Off) ||
+	                           (convert && !_impl->gamut_issue.empty() && settings.Panel != _impl->panel);
 	if (!WantsMhc(output, settings) || clamp_changed) _impl->gamut_issue.clear();
 	const bool gamut_backend = WantsMhc(output, settings) && _impl->gamut_issue.empty();
 	if (gamut_backend != (_impl->view->shared->mhc_backend != 0) || (gamut_backend && clamp_changed))
@@ -828,25 +943,65 @@ void Session::Update(const Output& output, const Settings& settings, bool recove
 	auto* shared = _impl->view->shared;
 	if (gamut_backend)
 	{
-		const Ramp next = BuildGammaRamp(_impl->baseline, current_output, settings);
+		if (settings.neutral_sdr_recovery && (!current_output.virtual_hdr || !IsNeutralRamp(current)))
+			throw std::runtime_error("Display calibration changed before SDR recovery");
+		const Ramp next = settings.neutral_sdr_recovery ? IdentityRamp() : BuildGammaRamp(_impl->baseline, current_output, settings);
 		const int strength = _impl->sdr_clamp ? 100 : settings.GamutExpansion;
-		if (_impl->gamut_strength == strength && next == shared->last)
+		if (_impl->gamut_strength == strength && next == shared->last &&
+		    (!convert || (_impl->panel == settings.Panel && _impl->panel_white == current_output.white)))
 		{
 			if (recovering_display)
 			{
 				auto& recovery = *reinterpret_cast<mhc::Recovery*>(reinterpret_cast<unsigned char*>(shared) + sizeof(Shared));
 				const bool force = force_profile && GetTickCount64() - _impl->profile_write >= 300;
-				if (mhc::Reapply(recovery, force)) _impl->profile_write = GetTickCount64();
+				const bool changed = mhc::Reapply(recovery, force);
+				if (changed) _impl->profile_write = GetTickCount64();
+				diagnostics::Record("Profile recovery forced=", force, " reselected=", changed);
 			}
 			return;
 		}
 		auto& recovery = *reinterpret_cast<mhc::Recovery*>(reinterpret_cast<unsigned char*>(shared) + sizeof(Shared));
 		shared->candidate = next;
 		InterlockedExchange(&shared->pending, 1);
-		mhc::Apply(recovery, _impl->gamut_profile, strength, next);
+		try
+		{
+			mhc::PanelTransform panel;
+			if (convert)
+			{
+				panel.matrix = hdr_to_sdr::PanelMatrix(settings.Panel);
+				if (settings.Panel == hdr_to_sdr::Target::DisplayP3) panel.mode = L"Display P3";
+				if (settings.Panel == hdr_to_sdr::Target::AdobeRgb) panel.mode = L"Adobe RGB";
+				panel.curves = BuildPanelCurves(current_output, settings);
+			}
+			mhc::Apply(recovery, _impl->gamut_profile, strength, next, convert ? &panel : nullptr);
+		}
+		catch (const std::exception& error)
+		{
+			if (settings.neutral_sdr_recovery) throw;
+			// A partial profile write needs the guardian's rollback before
+			// normal gamma curves can resume. Never retry a failed rollback.
+			const std::string issue = error.what();
+			diagnostics::Record("Profile application failed ", issue);
+			const auto display = current_output;
+			auto curves = settings;
+			curves.Panel = hdr_to_sdr::Target::Off;
+			curves.GamutExpansion = 0;
+			curves.SrgbClamp = false;
+			if (Stop(true) != 0) throw;
+			Start(display, curves);
+			_impl->panel = settings.Panel;
+			_impl->gamut_issue = issue;
+			return;
+		}
+		if (convert)
+		{
+			_impl->panel = settings.Panel;
+			_impl->panel_white = current_output.white;
+		}
 		_impl->profile_write = GetTickCount64();
 		shared->last = next;
 		_impl->gamut_strength = strength;
+		LogClampSample(true);
 		InterlockedExchange(&shared->applied, 1);
 		InterlockedExchange(&shared->pending, 0);
 		return;
@@ -864,8 +1019,10 @@ void Session::Update(const Output& output, const Settings& settings, bool recove
 		throw Error(Failure::Rejected, result.driver_accepted ? "Driver did not retain the requested correction"
 		                                                   : "Driver rejected the correction");
 	if (result.code == WriteCode::Unchanged) return;
-	if (!diagnostics_enabled)
+	if (!diagnostics::enabled)
 		return;
+	diagnostics::Record("Gamma write HDR=", current_output.hdr, " bypass=", settings.Bypass,
+		" readback_max_error=", MaxRampDifference(current, next));
 	std::ofstream log(_impl->file + L".session.txt", std::ios::app);
 	log.imbue(std::locale::classic());
 	log << "tick=" << GetTickCount64() << " hdr=" << current_output.hdr << " white_nits=" << current_output.white
@@ -884,11 +1041,12 @@ int Session::Stop(bool retain_modes, bool wait)
 	_impl->keep_modes = _impl->keep_modes && retain_modes;
 	const int code = _impl->Finish(wait);
 	if (code == STOP_PENDING) return code;
+	diagnostics::Record("Restore clamp=", _impl->sdr_clamp, " result=", code);
 	retain_modes = _impl->keep_modes;
 	_last_stop_timing = {};
 	if (_impl->view && _impl->view->shared && _impl->view->shared->mhc_backend)
 		_last_stop_timing = reinterpret_cast<mhc::Recovery*>(reinterpret_cast<unsigned char*>(_impl->view->shared) + sizeof(Shared))->timing;
-	if ((code == 0 || code == 10) && !diagnostics_enabled)
+	if ((code == 0 || code == 10) && !diagnostics::enabled)
 		RemoveSessionLogs(_impl->file);
 	if ((code == 11 || RetryableRestoration(code)) && _impl->view && _impl->view->shared &&
 	    (_impl->view->shared->applied || _impl->view->shared->pending) &&
@@ -929,8 +1087,25 @@ int RunRecoveryGuardian(const wchar_t* file, DWORD parent_id, const wchar_t* rea
 		if (WaitForMultipleObjects(2, wait, FALSE, INFINITE) == WAIT_FAILED)
 			return 17;
 		if (probe && probe_delay) Sleep(probe_delay);
-		const int code = probe ? 0 : RestoreSnapshot(snapshot, view.shared);
 		const std::wstring result_file = std::wstring(file) + L".result.txt";
+		int code = 18;
+		try
+		{
+			code = probe ? 0 : RestoreSnapshot(snapshot, view.shared);
+		}
+		catch (const std::exception& error)
+		{
+			std::ofstream failure(result_file);
+			failure << "Live restoration result=18 " << error.what() << '\n';
+			if (view.shared->mhc_backend)
+			{
+				const auto& recovery = *reinterpret_cast<const mhc::Recovery*>(reinterpret_cast<const unsigned char*>(view.shared) + sizeof(Shared));
+				for (int i = 0; i < 3; ++i)
+					if (recovery.associated[i] || recovery.installed[i])
+						failure << "Check temporary profile: " << std::filesystem::path(recovery.names[i]).u8string() << '\n';
+			}
+			return code;
+		}
 		std::ofstream log(result_file);
 		log << "Live restoration result=" << code
 			<< "\n0=baseline restored; 10=external ramp preserved; 11=display mode changed; other=restoration error\n";

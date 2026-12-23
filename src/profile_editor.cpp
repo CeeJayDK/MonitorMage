@@ -611,7 +611,7 @@ HWND ShowProfileEditor(HWND owner, HINSTANCE instance, const applications::Confi
 		return nullptr;
 	const UINT dpi = GetDpiForWindow(owner);
 	RECT rect { 0, 0, MulDiv(PANEL_WIDTH, dpi, 96), MulDiv(PANEL_HEIGHT, dpi, 96) };
-	constexpr DWORD WINDOW_STYLE = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
+	constexpr DWORD WINDOW_STYLE = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX;
 	ui::AdjustThemedWindowRect(rect, dpi);
 	RECT parent {};
 	GetWindowRect(owner, &parent);

@@ -1,0 +1,221 @@
+VIRTUAL HDR FOR SDR MONITORS
+Experimental guide for MonitorMage 0.143
+
+Virtual HDR lets you try the HDR mode in a game on an SDR screen. Windows
+sends an HDR picture and MonitorMage fits it into the brightness and colors
+your screen can show. Your monitor's physical limits stay the same.
+
+I tested this signal on a Samsung U28E590 connected by DisplayPort to
+a GeForce GTX 1660 on Windows 10. The Intel HDMI connection to that same
+monitor is a different device. Your screen or game may behave differently.
+
+Read the recovery steps at the end before changing anything. An unsupported
+signal can leave you with a blank screen. Save your work, have another usable
+screen or a Safe Mode recovery plan, and keep these instructions handy.
+
+WHICH METHOD SHOULD I USE?
+
+* If Windows already offers HDR on this SDR screen because you set it up
+  previously, skip to USING VIRTUAL HDR. Leave true HDR screens alone.
+* For a clean NVIDIA DisplayPort setup, try METHOD A. It needs a screen
+  that reports a 10-bit input and a compatible monitor description.
+* If you use CRU for custom resolutions, refresh rates or other tweaks,
+  use METHOD B. Make all your edits in the same CRU configuration.
+* Choose one method per connection. If you want to switch from A to B,
+  remove A with the helper and restart before making CRU edits.
+
+Use one screen or Extend mode. In my tests Duplicate mode disabled HDR
+on both screens. Never import another monitor's configuration, even if
+the model name looks the same.
+
+
+METHOD A  |  VIRTUAL HDR SETUP
+
+1. Turn off Windows HDR on the selected screen. Under Corrections, open
+   HDR to SDR and click Virtual HDR Setup... You can also run Virtual HDR
+   Setup.exe from the MonitorMage folder. Inspect the list before making
+   changes. DP means DisplayPort.
+2. Select the SDR screen. Check the connection and Windows display number.
+   If Setup finds another override, it will leave it alone. Use method B
+   if you want to edit an existing CRU configuration.
+3. Choose Review installation and approve the Windows administrator prompt.
+   Double-check the screen name. Choose Install on this screen.
+4. Save your work and restart Windows. Open Windows Display settings and
+   select that screen. Check whether Windows now offers HDR.
+5. Follow USING VIRTUAL HDR below. If Windows still offers no HDR, see
+   RECOVERY. Installing the override again will not help.
+
+Setup keeps the original monitor description alongside the settings for
+that connection. It changes what Windows knows about the screen. It does
+not change the monitor's firmware or install a color profile.
+
+To undo method A
+
+1. Turn off Windows HDR for this display and turn off HDR to SDR.
+2. Open Virtual HDR Setup.exe and select the same screen and connection.
+3. Choose Review removal, approve the prompt and choose Remove from this
+   screen. Restart Windows.
+4. Setup removes the override only if it can verify the exact settings.
+   If you edited the override in CRU afterwards, use the selective undo
+   instructions below instead. Keep a backup of any later edits.
+
+
+METHOD B  |  MANUAL SETUP WITH CUSTOM RESOLUTION UTILITY (CRU)
+
+I checked the control names against CRU 1.5.3 by ToastyX. Get CRU from
+https://www.monitortests.com/forum/Thread-Custom-Resolution-Utility-CRU
+Extract the whole ZIP so you also have the driver restart tools.
+
+CRU edits a description called an EDID. Windows uses it to find out which
+signals your screen accepts. One override can contain both your existing
+custom resolutions and the extra HDR information.
+
+Back up the right screen
+
+1. Select Extend in Windows and turn off HDR for the SDR monitor. Close
+   games and exit MonitorMage from the tray before restarting the driver.
+2. Run CRU.exe. In the top list select the connected monitor marked
+   (active). Check its device ID. If you cannot tell two connections apart,
+   temporarily disconnect the other cable before editing.
+   On my Samsung, SAM0C4D is DP and SAM0C4E is HDMI.
+3. Before editing, click Export... and save a .bin file. Include the
+   screen, connector and date in the name, for example
+   Samsung U28E590 DP - custom resolutions before Virtual HDR.bin
+   Keep this file unchanged. Note whether an override already existed.
+4. Take screenshots of your resolutions, extension blocks and any existing
+   Colorimetry or HDR static metadata settings. These let you undo just
+   the HDR changes later without losing newer resolutions.
+
+Add the HDR information
+
+1. Under Extension blocks, select the existing CTA-861 block and click
+   Edit... in that section. Leave the first detailed resolution, other
+   timings, audio and refresh rate settings alone. If the block is missing,
+   unreadable or listed as Default extension block, stop. The tested
+   procedure uses a readable CTA-861 block. Do not delete unknown blocks.
+2. Under Data blocks, click Add... and choose Colorimetry. If Colorimetry
+   already exists, use Edit... on that entry instead. Keep its old checks.
+   Check both of these boxes
+
+      [x] BT.2020 RGB
+      [x] BT.2020 YCC
+
+   Leave BT.2020 cYCC as it was. Click OK.
+3. Under Data blocks, click Add... and choose HDR static metadata.
+   If the block already exists, inspect it with Edit... first. If it
+   already lists SMPTE ST 2084, check whether you already have HDR before
+   proceeding. Do not add a duplicate block.
+4. For a new HDR static metadata block, use these settings
+
+      Transfer functions
+      [x] Traditional gamma - SDR
+      [ ] Traditional gamma - HDR
+      [x] SMPTE ST 2084
+      [ ] Hybrid Log-Gamma
+
+      [x] Type 1
+
+   Leave all three luminance fields blank. Do not enter 240 or invent
+   a peak brightness. If editing an existing block, keep all its previous
+   options and add only the missing checks. Click OK.
+5. Check that the CTA-861 list now contains both entries and still has
+   your old resolutions and data blocks. Two new minimal entries need
+   eight free bytes. If space runs out, cancel. Do not sacrifice a timing,
+   audio format or sync feature just to make room.
+6. Click OK to close the extension editor. In the main window, click
+   Export... and save a separate .bin file with Virtual HDR in the name.
+   Click OK to apply the complete configuration. Export alone only saves
+   a file. The base description and the edited extension must both be
+   present. On my system an extension-only override was ignored.
+7. Save your work. Run restart64.exe from the extracted CRU folder on
+   64-bit Windows. All displays may go dark briefly. Alternatively restart
+   Windows. Reconnecting the cable alone did not work in my tests.
+8. Check the HDR option in Windows on the intended screen. Check that your
+   resolution and refresh rate still work before starting a game.
+
+Using custom resolutions and downsampling
+
+Keep a working custom mode and test one change at a time. If you also
+want to add a resolution, get it working first, export that configuration,
+then add the two HDR entries. Check the active signal resolution and
+refresh rate in Windows Advanced display settings after each restart.
+
+CRU advertises modes to the monitor. Adding a higher resolution in CRU
+does not by itself make the GPU scale it down. For rendering above native
+resolution and scaling back down, use a game's render scale or a supported
+GPU feature such as NVIDIA DSR. A higher signal resolution sent directly
+to the monitor must be supported by that monitor.
+
+To undo method B and keep your custom resolutions
+
+1. Turn off Windows HDR on that screen. Turn off HDR to SDR and exit
+   MonitorMage. In CRU select the same active connection and export the
+   current configuration to another file before undoing anything.
+2. Edit the same CTA-861 extension. Work inside the Data blocks list.
+   If you added HDR static metadata solely for this test, select that
+   entry and click Delete there. If it existed before, use Edit... and
+   restore the original settings from your screenshot.
+3. Do the same for Colorimetry. Delete a block only if you created it for
+   this test and have added nothing else to it. Otherwise remove only
+   the checks you added. Keep all custom timings and other data blocks.
+4. Click OK in the extension and main windows. Run restart64.exe or
+   restart Windows. Check your custom modes again.
+
+If you have made no other edits since your backup, you can instead select
+the same display, click Import..., load your pre-test .bin, click OK and
+restart the driver. This replaces any later edits on that connection.
+If the display had no override before and you want to discard ALL its
+custom settings, the Delete button at the TOP of CRU removes the entire
+override for that display. Reboot after using it.
+
+
+USING VIRTUAL HDR
+
+1. Open MonitorMage. Select the SDR monitor below the graph. Use a neutral
+   look for the first check. Turn on master power.
+2. Under Corrections choose HDR to SDR. Select sRGB unless the screen is
+   actually set to Display P3 or Adobe RGB. Turn the correction on.
+   It waits while Windows HDR is off.
+3. Click the sun icon to turn on Windows HDR for that screen. If the
+   picture stays washed out, check the selected screen and master power.
+   Check for an existing HDR color profile before trying another fix.
+4. Compare a gray ramp, bright clouds and a colorful picture. Restart
+   your game if needed, then select HDR in the game if it offers it.
+5. Use the sun icon to return to SDR whenever you like. You can leave
+   the setup installed. There is no need to restart the driver each time.
+
+When you switch back to SDR, MonitorMage briefly loads a neutral setting
+to clear any leftover HDR contrast. Keep master power on and select the
+Virtual HDR screen before switching. This works on a single screen or in
+Extend mode with a recognized Virtual HDR setup. MonitorMage skips this
+step if it detects an existing SDR profile or custom brightness curve.
+If you use sRGB clamp, that correction loads its own settings instead.
+
+If MonitorMage recognizes my original Samsung Virtual HDR profile, it
+temporarily replaces it while HDR to SDR is on. Turning off that correction
+or exiting restores the saved profile. Other HDR profiles are left alone.
+Use just one conversion. Turn off any ReShade shader that already converts
+HDR to SDR before testing.
+Bypass look keeps monitor corrections running. Turn off HDR to SDR itself
+when comparing with another conversion.
+
+
+RECOVERY
+
+* If the picture disappears during a CRU driver restart, wait 15 seconds.
+  With the CRU restart utility still running, press F8 for recovery mode.
+  This temporarily unloads overrides. Correct the settings before reloading.
+* If you lose the picture when enabling Windows HDR, use another screen
+  to turn it off for the affected monitor. Win + Alt + B can also toggle
+  HDR on supported setups and may affect more than one screen.
+* If needed, use another working connection or Windows Safe Mode. In CRU
+  select the affected connection and restore its backup. Use top-level
+  Delete only if you can lose every custom setting for that connection.
+* CRU's reset-all.exe clears overrides for ALL displays. Reserve it for
+  last-resort recovery. It also removes unrelated custom resolutions.
+
+Further reading
+ToastyX, Custom Resolution Utility, including recovery and scaling notes
+https://www.monitortests.com/forum/Thread-Custom-Resolution-Utility-CRU
+Microsoft, how Windows uses monitor description overrides
+https://learn.microsoft.com/en-us/windows-hardware/drivers/display/overriding-monitor-edids

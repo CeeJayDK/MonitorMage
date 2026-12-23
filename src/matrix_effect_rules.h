@@ -19,6 +19,7 @@ public:
 			return State::Off;
 		matrix_color::Matrix current {};
 		const bool known = _api.Read(current);
+		if (!matrix_color::Finite(current)) return State::Failed;
 		if (known && matrix_color::MaxDifference(current, _baseline) < 1e-5f)
 		{
 			_owns = _pending = false;
@@ -57,7 +58,7 @@ public:
 				return restored;
 		}
 		matrix_color::Matrix current {};
-		if (!_api.Read(current))
+		if (!_api.Read(current) || !matrix_color::Finite(current) || !matrix_color::Finite(target))
 			return State::Failed;
 		if (_owns && matrix_color::MaxDifference(current, _ours) > 1e-5f &&
 		    matrix_color::MaxDifference(current, _baseline) > 1e-5f)

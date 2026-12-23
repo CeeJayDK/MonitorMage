@@ -1,6 +1,7 @@
 #pragma once
 #include "gamut_math.h"
 #include <cstdint>
+#include <string>
 #include <vector>
 
 // Small, independent implementation of Microsoft's published MHC2 tag format.
@@ -8,6 +9,7 @@
 namespace mhc
 {
 using Bytes = std::vector<std::uint8_t>;
+inline constexpr std::uint32_t DESC = 0x64657363;
 inline constexpr std::uint32_t MHC2 = 0x4d484332, LUMINANCE = 0x6c756d69;
 
 inline std::uint32_t Read32(const Bytes& data, size_t at)
@@ -66,9 +68,38 @@ inline std::vector<Tag> ReadTags(const Bytes& profile)
 	return tags;
 }
 
+// ICC v2 uses textDescriptionType, v4 uses multiLocalizedUnicodeType.
+inline Bytes ProfileDescription(const std::wstring& name, bool modern)
+{
+	if (modern)
+	{
+		Bytes text(28 + name.size() * 2, 0);
+		Write32(text, 0, 0x6d6c7563); // mluc
+		Write32(text, 8, 1);
+		Write32(text, 12, 12);
+		Write32(text, 16, 0x656e5553); // en-US
+		Write32(text, 20, static_cast<std::uint32_t>(2 * name.size()));
+		Write32(text, 24, 28);
+		for (size_t i = 0; i < name.size(); ++i)
+		{
+			text[28 + 2 * i] = static_cast<std::uint8_t>(name[i] >> 8);
+			text[29 + 2 * i] = static_cast<std::uint8_t>(name[i]);
+		}
+		return text;
+	}
+	// Include the ASCII terminator and empty Unicode and ScriptCode fields.
+	Bytes text(12 + name.size() + 1 + 8 + 70, 0);
+	Write32(text, 0, 0x64657363);
+	Write32(text, 8, static_cast<std::uint32_t>(name.size() + 1));
+	for (size_t i = 0; i < name.size(); ++i)
+		text[12 + i] = name[i] >= 32 && name[i] < 127 ? static_cast<std::uint8_t>(name[i]) : '?';
+	return text;
+}
+
 inline Bytes Build(const Bytes& baseline, const gamut::Matrix& matrix,
 	               double min_nits, double peak_nits, double full_frame_nits,
-	               const std::array<std::vector<double>, 3>* curves = nullptr)
+	               const std::array<std::vector<double>, 3>* curves = nullptr,
+	               const std::wstring& description = {})
 {
 	if (!std::isfinite(min_nits) || !std::isfinite(peak_nits) || !std::isfinite(full_frame_nits) ||
 	    min_nits < 0.0 || peak_nits <= min_nits || full_frame_nits <= min_nits || full_frame_nits > peak_nits)
@@ -127,6 +158,13 @@ inline Bytes Build(const Bytes& baseline, const gamut::Matrix& matrix,
 			for (size_t sample = 0; sample < entries; ++sample)
 				WriteFixed(transform, offset + 8 + sample * 4, (*curves)[channel][sample]);
 		}
+	if (!description.empty())
+	{
+		auto at = std::find_if(tags.begin(), tags.end(), [](const Tag& tag) { return tag.signature == DESC; });
+		auto text = ProfileDescription(description, baseline[8] == 4);
+		if (at == tags.end()) tags.push_back({ DESC, std::move(text) });
+		else at->data = std::move(text);
+	}
 	tags.push_back({ MHC2, std::move(transform) });
 	Bytes profile(baseline.begin(), baseline.begin() + 128);
 	// The optional ICC v4 profile ID no longer describes the modified bytes.
