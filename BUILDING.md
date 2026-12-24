@@ -8,6 +8,9 @@ The beta download is ready to run. These steps are for building the source.
 - Visual Studio 2022 or newer, or its Build Tools, with Desktop development with C++
   and a Windows SDK installed.
 - CMake available on PATH.
+- For the default build, install LLVM with `clang-cl` and Ninja. Both are
+  available through Visual Studio Installer. I tested LLVM 22.1.8 with
+  MSVC tools 14.52. Older LLVM releases may fail with newer MSVC headers.
 - A Windows 10 SDK (19041 or newer), including its C++/WinRT headers, for HDR
   screenshots. The capture implementation uses C++20; the rest remains C++17.
 
@@ -17,23 +20,24 @@ The beta download is ready to run. These steps are for building the source.
 2. Open a command prompt in its root folder.
 3. Run `build.cmd`.
 
-The script finds Visual Studio with vswhere, configures a Release build in
-`build-native`, builds the targets and runs CTest. The main app is
-`build-native/MonitorMage.exe`. Copy `presets` beside it for the example looks.
+The script finds Visual Studio with vswhere, builds the app and runs CTest.
+Copy `presets` beside `MonitorMage.exe` for the example looks.
+
+| Command | Compiler | Output folder |
+| --- | --- | --- |
+| `build.cmd` | Clang by default, MSVC if clang-cl or Ninja is missing | `build-clang` or `build-native` |
+| `build.cmd clang` | Require Clang and Ninja | `build-clang` |
+| `build.cmd msvc` | MSVC and NMake | `build-native` |
+
+Put your preferred LLVM and Ninja directories on PATH. The script also
+checks the Visual Studio installation, the standard LLVM installation under
+Program Files and a portable LLVM in `build-llvm22/bin` in the project.
+If Clang starts but the build fails, the script reports the error.
+Run `build.cmd msvc` to choose MSVC explicitly.
+
+### Manual Clang build
 
 From an x64 Visual Studio developer command prompt, the equivalent commands are:
-
-```bat
-cmake -S . -B build-native -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release
-cmake --build build-native
-ctest --test-dir build-native --output-on-failure
-```
-
-### Optional Clang build
-
-From the same x64 developer prompt, put Ninja and LLVM's `bin` directory on
-PATH. Use a Clang version supported by your Visual Studio installation.
-I tested LLVM 22.1.8 with the Visual Studio 18.52 build tools.
 
 ```bat
 cmake -S . -B build-clang -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang-cl
