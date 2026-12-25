@@ -80,7 +80,15 @@ void RefreshSources()
 	const auto old_index = SelectedSourceIndex();
 	if (display_preference.identity.empty() && old_index >= 0 && static_cast<size_t>(old_index) < display_sources.size())
 		display_preference = display_sources[old_index];
-	display_sources = ActiveSources(true);
+	auto updated = ActiveSources(true);
+	// HDR and topology changes are not always accompanied by WM_DISPLAYCHANGE.
+	if (!std::equal(updated.begin(), updated.end(), display_sources.begin(), display_sources.end(),
+	                [](const Source& a, const Source& b)
+	                {
+		                return a.name == b.name && a.identity == b.identity && a.hdr == b.hdr;
+	                }))
+		InvalidateScreenshotDevice();
+	display_sources = std::move(updated);
 	DitherDisplayChanged();
 	SendMessageW(source_choice, CB_RESETCONTENT, 0, 0);
 	const int select = display_recovery::SelectOutput(display_sources, display_preference);

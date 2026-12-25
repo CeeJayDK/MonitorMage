@@ -150,10 +150,11 @@ inline double SampleSpline(const std::vector<double>& points, double x)
 }
 
 // Stage IDs match the editor: 2 RGB balance, 3 gamma, 4 levels, 5 tonal shaping.
-inline double ApplyStageToSignal(double x, int channel, int stage, const Adjustments& a)
+inline double ApplyStageToSignal(double x, int channel, int stage, const Adjustments& a,
+                                 const std::array<double, 3>* gains = nullptr)
 {
 	if (stage == 2 && a.BalanceEnabled)
-		return ExtendedSrgbEncode(ExtendedSrgbDecode(x) * BalanceGains(a)[channel]);
+		return ExtendedSrgbEncode(ExtendedSrgbDecode(x) * (gains ? (*gains)[channel] : BalanceGains(a)[channel]));
 	if (stage == 3 && a.GammaEnabled && x <= 1)
 		return std::pow(x, 100.0 / a.Midtone);
 	if (stage == 4 && a.LevelsEnabled)
@@ -169,8 +170,9 @@ inline double ApplyStageToSignal(double x, int channel, int stage, const Adjustm
 	if (stage == 5 && a.ToneEnabled && x <= 1)
 	{
 		// Smooth endpoint-preserving curve; bounds keep the derivative positive.
-		return x + (a.Shadows / 100.0) * (x * std::pow(1 - x, 3) * 1.8) +
-		       (a.Highlights / 100.0) * (std::pow(x, 3) * (1 - x) * 1.8);
+		const double dark = 1 - x;
+		return x + (a.Shadows / 100.0) * (x * (dark * dark * dark) * 1.8) +
+		       (a.Highlights / 100.0) * ((x * x * x) * (1 - x) * 1.8);
 	}
 	if (stage == 6 && a.CurvesEnabled)
 		return SampleSpline(a.Curves[channel + 1], SampleSpline(a.Curves[0], x));
@@ -187,10 +189,18 @@ inline double ApplyStageToSignal(double x, int channel, int stage, const Adjustm
 	return x;
 }
 
-inline double ApplyStageToCode(double code, int channel, int stage, const Adjustments& a, bool hdr, double white)
+inline bool IsNeutralStage(int stage, int channel, const color::Adjustments& a)
 {
-	const double signal = hdr ? ExtendedSrgbEncode(PqToNits(code) / white) : code;
-	const double result = ApplyStageToSignal(signal, channel, stage, a);
-	return hdr ? NitsToPq(std::clamp(white * ExtendedSrgbDecode(result), 0.0, 10000.0)) : std::clamp(result, 0.0, 1.0);
+	switch (stage)
+	{
+	case 2: return !a.BalanceEnabled || a.Balance == std::array<int, 5>{100, 100, 100, 0, 0};
+	case 3: return !a.GammaEnabled || a.Midtone == 100;
+	case 4: return !a.LevelsEnabled || a.Levels == std::array<int, 4>{0, 100, 0, 100};
+	case 5: return !a.ToneEnabled || (a.Shadows == 0 && a.Highlights == 0);
+	case 6: return !a.CurvesEnabled || (a.Curves[0].empty() && a.Curves[channel + 1].empty());
+	case 7: return !a.ImportEnabled || a.Imported[channel].empty();
+	case 8: return !a.SplitEnabled || (a.ShadowWarmth == 0 && a.HighlightWarmth == 0);
+	default: return false;
+	}
 }
 }

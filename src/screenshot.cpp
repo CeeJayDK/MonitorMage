@@ -1,11 +1,13 @@
 #include "screenshot.h"
+#include "capture_device.h"
 #include "tone_map.h"
 #include "screenshot_sound.h"
 #include "gamut_math.h"
+#include "pixel_codes.h"
 #include "presets.h"
-#include "third_party/fpng/fpng.h"
 #include <cstring>
 #include <limits>
+#include <emmintrin.h>
 
 namespace screenshot
 {
@@ -13,9 +15,18 @@ namespace
 {
 void ValidateImage(const Image& image)
 {
-	if (!image.width || !image.height || image.width > 32768 || image.height > 32768 ||
-	    image.pixels.size() != static_cast<size_t>(image.width) * image.height)
+	if (!image.width || !image.height || image.width > 32768 || image.height > 32768)
 		throw std::invalid_argument("Invalid screenshot dimensions");
+	const size_t n = image.Count();
+	const bool bytes = !image.rgb8.empty();
+	const int sources = !image.pixels.empty() + !image.rgb10.empty() + !image.half.empty() +
+	                    !image.pq16.empty() + (bytes && !image.hdr);
+	if (sources != 1 || (!image.pixels.empty() && image.pixels.size() != n) ||
+	    (!image.rgb10.empty() && (image.hdr || image.rgb10.size() != n)) ||
+	    (!image.half.empty() && (!image.hdr || image.half.size() != n * 3)) ||
+	    (!image.pq16.empty() && (!image.hdr || image.pq16.size() != n * 3)) ||
+	    (bytes && (image.rgb8.size() != n * 3 || (image.hdr && image.pq16.empty()))))
+		throw std::invalid_argument("Invalid screenshot buffer");
 }
 
 std::array<float, 3> ApplyMatrix(const std::array<float, 3>& pixel, const matrix_color::Matrix& matrix)
@@ -52,22 +63,6 @@ void WritePng(const std::filesystem::path& path, const std::vector<std::uint8_t>
 }
 }
 
-float HalfToFloat(std::uint16_t value)
-{
-	const int exponent = (value >> 10) & 31;
-	const int mantissa = value & 1023;
-	float magnitude = 0.0f;
-	if (exponent == 0)
-		magnitude = std::ldexp(static_cast<float>(mantissa), -24);
-	// Sanitize capture artifacts. Map NaN to black and infinities to signed
-	// scRGB limits (125 units = 10,000 nits) before further color math.
-	else if (exponent == 31)
-		magnitude = mantissa ? 0.0f : 125.0f;
-	else
-		magnitude = std::ldexp(1.0f + mantissa / 1024.0f, exponent - 15);
-	return (value & 0x8000) ? -magnitude : magnitude;
-}
-
 std::array<float, 3> Linear709To2020(const std::array<float, 3>& rgb)
 {
 	return { .6274039f * rgb[0] + .3292830f * rgb[1] + .0433131f * rgb[2],
@@ -82,9 +77,40 @@ std::array<float, 3> Linear2020To709(const std::array<float, 3>& rgb)
 	         -.0181508f * rgb[0] - .1005789f * rgb[1] + 1.1187297f * rgb[2] };
 }
 
+static std::uint8_t Byte(float value)
+{
+	return static_cast<std::uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + .5f);
+}
+
+static void StoreSdr(std::uint8_t* out, std::array<float, 3> pixel, bool hdr, double white)
+{
+	if (hdr)
+	{
+		static const pixel_codes::Table srgb([](double x) { return color::SrgbEncode(x); }, 255.0);
+		for (auto& value : pixel)
+			value = static_cast<float>(value * 80.0 / white);
+		pixel = tone_map::ToSdr(pixel);
+		for (size_t c = 0; c < 3; ++c)
+			out[c] = static_cast<std::uint8_t>(srgb(pixel[c]));
+	}
+	else
+		for (size_t c = 0; c < 3; ++c)
+			out[c] = Byte(pixel[c]);
+}
+
+static void StoreHdr(std::uint16_t* out, const std::array<float, 3>& linear)
+{
+	static const pixel_codes::Table pq([](double x) { return color::NitsToPq(x * 10000.0); }, 65535.0);
+	const auto pixel = Linear709To2020(linear);
+	for (size_t c = 0; c < 3; ++c)
+		out[c] = static_cast<std::uint16_t>(pq(pixel[c] * (80.0f / 10000.0f)));
+}
+
 Image Process(Image image, const Request& request)
 {
 	ValidateImage(image);
+	if (!image.pq16.empty())
+		throw std::invalid_argument("Cannot reprocess an encoded HDR picture");
 	auto output = request.output;
 	output.hdr = image.hdr;
 	// Compile the exact same curves used by the live output path. The capture
@@ -92,7 +118,7 @@ Image Process(Image image, const Request& request)
 	// into a picture destined for someone else's display.
 	constexpr size_t ENTRIES = 16385;
 	std::array<std::vector<double>, 3> curves;
-	bool curves_changed = false;
+	std::array<bool, 3> changed {};
 	const bool expand_gamut = image.hdr && !request.settings.Bypass && request.settings.GamutExpansion > 0;
 	gamut::Matrix expansion = gamut::IDENTITY;
 	if (expand_gamut)
@@ -103,26 +129,63 @@ Image Process(Image image, const Request& request)
 			gamut::Multiply(gamut::ExpansionXyz(gamut::SRGB, gamut::DISPLAY_P3,
 				request.settings.GamutExpansion / 100.0 * limit), rgb_xyz));
 	}
-	for (size_t c = 0; c < curves.size(); ++c)
+	const auto gains = color::BalanceGains(request.settings.Adjustments);
+	// Each worker owns complete channels. All curves are ready before the pixel pass.
+	pixel_codes::Parallel(curves.size(), [&](size_t c, size_t end)
 	{
-		curves[c].resize(ENTRIES);
-		for (size_t i = 0; i < ENTRIES; ++i)
+		for (; c < end; ++c)
 		{
-			const double position = static_cast<double>(i) / (ENTRIES - 1);
-			const double code = image.hdr ? color::NitsToPq(10000.0 * position * position) : position;
-			const double mapped = live::EvaluateOutputCode(code, static_cast<int>(c), output, request.settings);
-			curves_changed = curves_changed || std::abs(mapped - code) > 1e-10;
-			curves[c][i] = image.hdr ? color::PqToNits(mapped) / 80.0 : mapped;
+			// Duplicate the endpoint so interpolation can always read the next entry.
+			curves[c].resize(ENTRIES + 1);
+			for (size_t i = 0; i < ENTRIES; ++i)
+			{
+				const double position = static_cast<double>(i) / (ENTRIES - 1);
+				const double code = image.hdr ? color::NitsToPq(10000.0 * position * position) : position;
+				const double mapped = live::EvaluateOutputCode(code, static_cast<int>(c), output, request.settings, &gains);
+				changed[c] = changed[c] || std::abs(mapped - code) > 1e-10;
+				curves[c][i] = image.hdr ? color::PqToNits(mapped) / 80.0 : mapped;
+			}
+			curves[c][ENTRIES] = curves[c][ENTRIES - 1];
 		}
-	}
-	if (!expand_gamut && !curves_changed && (image.matrix_in_capture ||
-	    matrix_color::MaxDifference(request.matrix, matrix_color::IdentityMatrix()) < 1e-7f))
+	});
+	const bool curves_changed = std::any_of(changed.begin(), changed.end(), [](bool value) { return value; });
+	const bool neutral = !expand_gamut && !curves_changed && (image.matrix_in_capture ||
+	    matrix_color::MaxDifference(request.matrix, matrix_color::IdentityMatrix()) < 1e-7f);
+	if (neutral && image.half.empty())
 		return image;
-	// A square-root-spaced HDR table allocates precision to the shadows. It
-	// replaces four PQ power operations per channel with one square root.
-	for (auto& pixel : image.pixels)
+	const bool apply_matrix = !image.matrix_in_capture && request.matrix != matrix_color::IdentityMatrix();
+	const auto sample = [&](size_t c, double position)
 	{
-		if (!image.matrix_in_capture)
+		const double at = position * (ENTRIES - 1);
+		const auto lower = static_cast<size_t>(at);
+		const auto& curve = curves[c];
+		return static_cast<float>(curve[lower] + (curve[lower + 1] - curve[lower]) * (at - lower));
+	};
+	const bool use_bytes = image.byte_sdr && !image.hdr && !apply_matrix;
+	image.byte_sdr = false;
+	if (use_bytes && !image.rgb8.empty())
+	{
+		// Sample the same curve as the float path once for each possible input.
+		std::array<std::array<std::uint8_t, 256>, 3> codes;
+		for (size_t c = 0; c < codes.size(); ++c)
+			for (size_t j = 0; j < codes[c].size(); ++j)
+				codes[c][j] = Byte(sample(c, static_cast<float>(j) / 255.0f));
+		pixel_codes::Parallel(image.Count(), [&](size_t i, size_t end)
+		{
+			for (; i < end; ++i)
+				for (size_t c = 0; c < 3; ++c)
+				{
+					auto& value = image.rgb8[3 * i + c];
+					value = codes[c][value];
+				}
+		});
+		return image;
+	}
+	const auto transform = [&](std::array<float, 3>& pixel)
+	{
+		if (neutral)
+			return;
+		if (apply_matrix)
 			pixel = ApplyMatrix(pixel, request.matrix);
 		if (expand_gamut)
 		{
@@ -130,18 +193,58 @@ Image Process(Image image, const Request& request)
 			for (size_t c = 0; c < 3; ++c) pixel[c] = static_cast<float>(expanded[c]);
 		}
 		if (image.hdr)
-			pixel = Linear709To2020(pixel);
-		for (size_t c = 0; c < pixel.size(); ++c)
 		{
-			const double position = image.hdr ? std::sqrt(std::clamp(pixel[c] / 125.0, 0.0, 1.0)) :
-			                                   std::clamp(static_cast<double>(pixel[c]), 0.0, 1.0);
-			const double at = position * (ENTRIES - 1);
-			const auto lower = static_cast<size_t>(at), upper = std::min(lower + 1, ENTRIES - 1);
-			pixel[c] = static_cast<float>(curves[c][lower] + (curves[c][upper] - curves[c][lower]) * (at - lower));
-		}
-		if (image.hdr)
+			pixel = Linear709To2020(pixel);
+			// The HDR table is spaced by square root. Evaluate red and green
+			// together with SSE2, keeping the scalar path's double precision.
+			const auto rg = _mm_div_pd(_mm_set_pd(pixel[1], pixel[0]), _mm_set1_pd(125.0));
+			double positions[2];
+			_mm_storeu_pd(positions, _mm_sqrt_pd(_mm_min_pd(_mm_max_pd(rg, _mm_setzero_pd()), _mm_set1_pd(1.0))));
+			pixel[0] = sample(0, positions[0]);
+			pixel[1] = sample(1, positions[1]);
+			pixel[2] = sample(2, std::sqrt(std::clamp(pixel[2] / 125.0, 0.0, 1.0)));
 			pixel = Linear2020To709(pixel);
+		}
+		else
+			for (size_t c = 0; c < pixel.size(); ++c)
+				pixel[c] = sample(c, std::clamp(static_cast<double>(pixel[c]), 0.0, 1.0));
+	};
+	// Each worker reads all three channels before overwriting its own pixel.
+	// Keep the arithmetic in float until the final PNG quantization.
+	const bool packed = image.pixels.empty();
+	if (packed && !image.rgb10.empty())
+		image.rgb8.resize(image.Count() * 3);
+	if (packed && image.hdr && request.sdr_copy)
+	{
+		try
+		{
+			color::RequireRange(request.output.white, 1.0, 10000.0);
+			image.rgb8.resize(image.Count() * 3);
+		}
+		catch (const std::exception&)
+		{
+			// SaveVersion can still save the primary HDR picture.
+		}
 	}
+	pixel_codes::Parallel(image.Count(), [&](size_t i, size_t end)
+	{
+		for (; i < end; ++i)
+		{
+			if (!packed)
+			{
+				transform(image.pixels[i]);
+				continue;
+			}
+			auto pixel = image.Pixel(i);
+			transform(pixel);
+			if (!image.rgb8.empty())
+				StoreSdr(image.rgb8.data() + 3 * i, pixel, image.hdr, request.output.white);
+			if (image.hdr)
+				StoreHdr(image.half.data() + 3 * i, pixel);
+		}
+	});
+	image.pq16 = std::move(image.half);
+	std::vector<std::uint32_t>().swap(image.rgb10);
 	return image;
 }
 
@@ -149,29 +252,33 @@ std::vector<std::uint8_t> EncodeSdr(const Image& image, double white_nits)
 {
 	ValidateImage(image);
 	color::RequireRange(white_nits, 1.0, 10000.0);
-	std::vector<std::uint8_t> rgb(image.pixels.size() * 3);
-	for (size_t i = 0; i < image.pixels.size(); ++i)
+	if (!image.rgb8.empty())
+		return EncodeLevel4(image, image.rgb8.data(), false, CanUseAvx2());
+	if (!image.pq16.empty())
+		throw std::invalid_argument("No SDR copy was requested");
+	std::vector<std::uint8_t> rgb(image.Count() * 3);
+	pixel_codes::Parallel(image.Count(), [&](size_t i, size_t end)
 	{
-		auto pixel = image.pixels[i];
-		if (image.hdr)
-		{
-			for (auto& value : pixel)
-				value = static_cast<float>(value * 80.0 / white_nits);
-			pixel = tone_map::ToSdr(pixel);
-			for (auto& value : pixel)
-				value = static_cast<float>(color::SrgbEncode(value));
-		}
-		for (size_t c = 0; c < 3; ++c)
-			rgb[i * 3 + c] = static_cast<std::uint8_t>(std::lround(std::clamp(pixel[c], 0.0f, 1.0f) * 255.0f));
-	}
-	// Called only by a screenshot worker (or an isolated test), never on startup.
-	if (CanUseFpnge()) return EncodeLevel4(image, rgb.data(), false);
-	static const bool initialized = [] { fpng::fpng_init(); return true; }();
-	(void)initialized;
-	std::vector<std::uint8_t> png;
-	if (!fpng::fpng_encode_image_to_memory(rgb.data(), image.width, image.height, 3, png))
-		throw std::runtime_error("The SDR PNG could not be created");
-	return png;
+		for (; i < end; ++i)
+			StoreSdr(rgb.data() + 3 * i, image.Pixel(i), image.hdr, white_nits);
+	});
+	return EncodeLevel4(image, rgb.data(), false, CanUseAvx2());
+}
+
+std::vector<std::uint8_t> EncodeHdr(const Image& image)
+{
+	ValidateImage(image);
+	if (!image.hdr)
+		throw std::invalid_argument("Invalid HDR screenshot");
+	if (!image.pq16.empty())
+		return EncodeLevel4(image, image.pq16.data(), true, CanUseAvx2());
+	std::vector<std::uint16_t> rgb(image.Count() * 3);
+	pixel_codes::Parallel(image.Count(), [&](size_t i, size_t end)
+	{
+		for (; i < end; ++i)
+			StoreHdr(rgb.data() + 3 * i, image.Pixel(i));
+	});
+	return EncodeLevel4(image, rgb.data(), true, CanUseAvx2());
 }
 
 static Result SaveVersion(const Image& image, const Request& request, const std::filesystem::path& path)
@@ -212,8 +319,8 @@ Result ProcessAndSave(Image image, const Request& request)
 	if (!request.save_original)
 		return SaveVersion(Process(std::move(image), request), request, path);
 
-	// Encode before modifying the single captured buffer. At 4K a second
-	// floating-point frame would cost another 95 MiB.
+	// Encode before modifying the single captured buffer. Keep the original
+	// at its captured precision until both versions have been prepared.
 	Result original;
 	try
 	{
@@ -244,6 +351,13 @@ Result ProcessAndSave(Image image, const Request& request)
 	return result;
 }
 
+Worker::Worker() : _cache(std::make_unique<DeviceCache>()) {}
+
+void Worker::DisplayChanged()
+{
+	_cache->Invalidate();
+}
+
 Worker::~Worker()
 {
 	if (_thread.joinable())
@@ -263,7 +377,7 @@ bool Worker::Start(Request request, HWND notification_window, UINT message)
 		{
 			try
 			{
-				auto image = Capture(request.output.name, request.output.hdr);
+				auto image = Capture(request.output.name, request.output.hdr, _cache.get());
 				_result = ProcessAndSave(std::move(image), request);
 				if (request.capture_sound && !_result.file.empty()) PlayCaptureSound();
 			}

@@ -1,5 +1,5 @@
 MonitorMage - Read me
-Development build 0.156.0 - Screenshots
+Development build 0.162.0 - Lower memory use
 
 RECOVER YOUR EDITS
 
@@ -37,6 +37,7 @@ Open CONTROLS.txt to set up a Windows shortcut. To try the phone remote,
 open Settings > Remote... It stays off until you start pairing.
 
 Press Ctrl+Shift+Print Screen to save a PNG in Pictures > Monitor Mage.
+Pictures now save faster, most of all HDR pictures.
 The shutter sounds after a successful save. Choose a different folder in
 Settings > Screenshots if you prefer.
 

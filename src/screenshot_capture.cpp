@@ -1,5 +1,6 @@
-// On-demand display capture with one retry for blank frames. No D3D device or capture
-// session survives the request, and no display settings are changed.
+// Only the D3D device can survive a shot. Sessions and textures are always local.
+#include "capture_device.h"
+#include "pixel_codes.h"
 #include "screenshot.h"
 #include <d3d11.h>
 #include <dxgi1_6.h>
@@ -8,6 +9,150 @@
 
 namespace screenshot
 {
+DeviceCache::~DeviceCache()
+{
+	Invalidate();
+	if (_timer)
+	{
+		WaitForThreadpoolTimerCallbacks(_timer, TRUE);
+		CloseThreadpoolTimer(_timer);
+	}
+}
+
+DeviceCache::Entry DeviceCache::Take()
+{
+	Entry entry;
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		entry = std::move(_idle);
+		entry.generation = _generation;
+		if (GetTickCount64() < _deadline)
+			return entry;
+	}
+	entry.device.Reset();
+	return entry;
+}
+
+static void ArmExpiry(PTP_TIMER timer, ULONGLONG milliseconds)
+{
+	LARGE_INTEGER relative {};
+	relative.QuadPart = -static_cast<LONGLONG>(milliseconds) * 10000;
+	FILETIME due { relative.LowPart, static_cast<DWORD>(relative.HighPart) };
+	SetThreadpoolTimer(timer, &due, 0, 0);
+}
+
+void DeviceCache::Return(Entry entry)
+{
+	// All capture surfaces have gone out of scope. Trim outside the cache lock.
+	Microsoft::WRL::ComPtr<IDXGIDevice3> dxgi;
+	if (entry.device && SUCCEEDED(entry.device.As(&dxgi)))
+		dxgi->Trim();
+	constexpr ULONGLONG IDLE_MS = 30000;
+	std::lock_guard<std::mutex> lock(_mutex);
+	if (entry.generation != _generation || !entry.device)
+		return;
+	if (!_timer)
+		_timer = CreateThreadpoolTimer(Expire, this, nullptr);
+	if (!_timer)
+		return; // A timer allocation failure only disables reuse.
+	_idle = std::move(entry);
+	_deadline = GetTickCount64() + IDLE_MS;
+	ArmExpiry(_timer, IDLE_MS);
+}
+
+void DeviceCache::Invalidate()
+{
+	Entry release;
+	std::lock_guard<std::mutex> lock(_mutex);
+	++_generation;
+	if (_timer)
+		SetThreadpoolTimer(_timer, nullptr, 0, 0);
+	release = std::move(_idle); // Release the driver object outside the lock.
+}
+
+void CALLBACK DeviceCache::Expire(PTP_CALLBACK_INSTANCE, void* context, PTP_TIMER timer)
+{
+	auto& cache = *static_cast<DeviceCache*>(context);
+	Entry release;
+	std::lock_guard<std::mutex> lock(cache._mutex);
+	if (!cache._idle.device)
+		return;
+	// A callback for the previous deadline can already be queued on reuse.
+	const auto now = GetTickCount64();
+	if (now < cache._deadline)
+		ArmExpiry(timer, cache._deadline - now);
+	else
+		release = std::move(cache._idle);
+}
+
+#ifdef MONITORMAGE_SIMULATE_EMPTY_FRAME
+bool DeviceCache::HasDevice()
+{
+	std::lock_guard<std::mutex> lock(_mutex);
+	return _idle.device != nullptr;
+}
+#endif
+
+float HalfToFloat(std::uint16_t value)
+{
+	const unsigned exponent = (value >> 10) & 31;
+	const unsigned mantissa = value & 1023;
+	if (exponent == 0 || exponent == 31)
+	{
+		// Subnormals are multiples of 2^-24. Map NaNs to black and infinities
+		// to the signed scRGB limit (125 units = 10,000 nits).
+		const float magnitude = exponent == 0 ? mantissa * 0x1p-24f : (mantissa ? 0.0f : 125.0f);
+		return (value & 0x8000) ? -magnitude : magnitude;
+	}
+	// Rebase the exponent from 15 to 127 and align the ten fraction bits.
+	const std::uint32_t bits = ((value & 0x8000u) << 16) | ((exponent + 112u) << 23) | (mantissa << 13);
+	float result;
+	std::memcpy(&result, &bits, sizeof(result));
+	return result;
+}
+
+void Image::AllocateCapture()
+{
+	if (hdr)
+		half.resize(Count() * 3);
+	else if (byte_sdr)
+		rgb8.resize(Count() * 3);
+	else
+		rgb10.resize(Count());
+}
+
+static void CopySample(Image& image, size_t i, const std::uint8_t* src)
+{
+	if (image.hdr)
+		std::memcpy(image.half.data() + i * 3, src, 6);
+	else if (image.byte_sdr)
+	{
+		auto out = image.rgb8.data() + i * 3;
+		out[0] = src[2];
+		out[1] = src[1];
+		out[2] = src[0];
+	}
+	else
+	{
+		std::memcpy(&image.rgb10[i], src, 4);
+		image.rgb10[i] &= 0x3fffffff;
+	}
+}
+
+void ConvertCaptureRows(Image& image, const void* pixels, size_t pitch)
+{
+	const size_t stride = image.hdr ? 8 : 4;
+	pixel_codes::Parallel(image.height, [&](size_t y, size_t end)
+	{
+		for (; y < end; ++y)
+		{
+			const auto row = static_cast<const std::uint8_t*>(pixels) + y * pitch;
+			for (size_t x = 0; x < image.width; ++x)
+				CopySample(image, y * image.width + x, row + x * stride);
+		}
+	});
+}
+
 Image CaptureMonitorFrame(HMONITOR monitor, bool hdr, ID3D11Device* device, ID3D11DeviceContext* context);
 namespace
 {
@@ -74,49 +219,50 @@ Image CaptureSdrGdi(const DXGI_OUTPUT_DESC& display)
 	image.width = static_cast<unsigned>(width);
 	image.height = static_cast<unsigned>(height);
 	image.matrix_in_capture = true;
-	image.pixels.resize(static_cast<size_t>(width) * height);
-	const auto pixels = static_cast<const std::uint8_t*>(bits);
-	for (size_t i = 0; i < image.pixels.size(); ++i)
-		image.pixels[i] = { pixels[i * 4 + 2] / 255.0f, pixels[i * 4 + 1] / 255.0f, pixels[i * 4] / 255.0f };
+	image.byte_sdr = true;
+	image.AllocateCapture();
+	ConvertCaptureRows(image, bits, image.width * 4);
 	return image;
 }
 
-std::array<float, 3> ReadPixel(const std::uint8_t* pixel, DXGI_FORMAT format, bool pq)
-{
-	if (format == DXGI_FORMAT_R16G16B16A16_FLOAT)
-	{
-		std::array<std::uint16_t, 4> values;
-		std::memcpy(values.data(), pixel, sizeof(values));
-		return { HalfToFloat(values[0]), HalfToFloat(values[1]), HalfToFloat(values[2]) };
-	}
-	std::array<float, 3> rgb;
-	if (format == DXGI_FORMAT_R10G10B10A2_UNORM)
-	{
-		std::uint32_t packed;
-		std::memcpy(&packed, pixel, sizeof(packed));
-		rgb = { (packed & 1023) / 1023.0f, ((packed >> 10) & 1023) / 1023.0f,
-		        ((packed >> 20) & 1023) / 1023.0f };
-	}
-	else
-		rgb = { pixel[2] / 255.0f, pixel[1] / 255.0f, pixel[0] / 255.0f };
-	if (pq)
-	{
-		for (auto& value : rgb)
-			value = static_cast<float>(color::PqToNits(value) / 80.0);
-		rgb = Linear2020To709(rgb);
-	}
-	return rgb;
 }
+
+std::array<float, 3> Image::Pixel(size_t i) const
+{
+	if (!half.empty())
+	{
+		const auto p = half.data() + 3 * i;
+		return { HalfToFloat(p[0]), HalfToFloat(p[1]), HalfToFloat(p[2]) };
+	}
+	if (!rgb10.empty())
+	{
+		const auto packed = rgb10[i];
+		return { (packed & 1023) / 1023.0f, ((packed >> 10) & 1023) / 1023.0f,
+		         ((packed >> 20) & 1023) / 1023.0f };
+	}
+	if (!rgb8.empty())
+	{
+		const auto p = rgb8.data() + 3 * i;
+		return { p[0] / 255.f, p[1] / 255.f, p[2] / 255.f };
+	}
+	return pixels[i];
 }
 
 bool HasPicture(const Image& image)
 {
+	if (!image.half.empty())
+		return std::any_of(image.half.begin(), image.half.end(), [](auto v) { return HalfToFloat(v) > 0; });
+	if (!image.rgb8.empty())
+		return std::any_of(image.rgb8.begin(), image.rgb8.end(), [](auto v) { return v != 0; });
+	if (!image.rgb10.empty())
+		return std::any_of(image.rgb10.begin(), image.rgb10.end(), [](auto v) { return v != 0; });
 	return std::any_of(image.pixels.begin(), image.pixels.end(), [](const auto& rgb) {
 		return rgb[0] > 0 || rgb[1] > 0 || rgb[2] > 0;
 	});
 }
 
-static Image CaptureOnce(const std::wstring& display_name, bool expect_hdr, bool retry, HMONITOR& target)
+static Image CaptureOnce(const std::wstring& display_name, bool expect_hdr, bool retry, HMONITOR& target,
+                         DeviceCache::Entry& entry)
 {
 	ComPtr<IDXGIFactory1> factory;
 	Check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "Cannot find displays");
@@ -150,10 +296,6 @@ static Image CaptureOnce(const std::wstring& display_name, bool expect_hdr, bool
 	if (!found || (target && display.Monitor != target))
 		throw std::runtime_error("The selected display is no longer connected");
 	target = display.Monitor;
-	ComPtr<ID3D11Device> device;
-	ComPtr<ID3D11DeviceContext> context;
-	Check(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
-	                       D3D11_SDK_VERSION, &device, nullptr, &context), "Cannot start screen capture");
 	ComPtr<IDXGIOutput5> modern_output;
 	ComPtr<IDXGIOutputDuplication> duplication;
 	ComPtr<IDXGIOutput6> color_output;
@@ -161,6 +303,25 @@ static Image CaptureOnce(const std::wstring& display_name, bool expect_hdr, bool
 	const bool color_known = SUCCEEDED(output.As(&color_output)) && SUCCEEDED(color_output->GetDesc1(&color_desc));
 	const bool pq = color_known && color_desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
 	const bool hdr_now = color_known ? pq : expect_hdr;
+	DXGI_ADAPTER_DESC1 adapter_desc {};
+	Check(adapter->GetDesc1(&adapter_desc), "Cannot identify the graphics adapter");
+	const auto id = adapter_desc.AdapterLuid;
+	auto& device = entry.device;
+	if (device && (entry.monitor != target || entry.hdr != hdr_now ||
+	               entry.adapter.LowPart != id.LowPart || entry.adapter.HighPart != id.HighPart ||
+	               FAILED(device->GetDeviceRemovedReason())))
+		device.Reset();
+	ComPtr<ID3D11DeviceContext> context;
+	if (device)
+		device->GetImmediateContext(&context);
+	else
+	{
+		Check(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+		                       nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context), "Cannot start screen capture");
+		entry.monitor = target;
+		entry.hdr = hdr_now;
+		entry.adapter = id;
+	}
 	if (hdr_now || retry)
 		return CaptureMonitorFrame(display.Monitor, hdr_now, device.Get(), context.Get());
 	HRESULT duplicate_result = DXGI_ERROR_UNSUPPORTED;
@@ -204,9 +365,7 @@ static Image CaptureOnce(const std::wstring& display_name, bool expect_hdr, bool
 	ComPtr<ID3D11Texture2D> staging;
 	Check(device->CreateTexture2D(&desc, nullptr, &staging), "Cannot copy the screen image");
 	context->CopyResource(staging.Get(), texture.Get());
-	D3D11_MAPPED_SUBRESOURCE mapped {};
-	Check(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped), "Cannot read the copied image");
-	const MappedTexture mapping { context.Get(), staging.Get() };
+	context->Flush(); // Overlap GPU readback with allocating the CPU image.
 	DXGI_OUTDUPL_DESC duplicate_desc {};
 	duplication->GetDesc(&duplicate_desc);
 	const bool sideways = duplicate_desc.Rotation == DXGI_MODE_ROTATION_ROTATE90 ||
@@ -214,9 +373,19 @@ static Image CaptureOnce(const std::wstring& display_name, bool expect_hdr, bool
 	Image image;
 	image.width = sideways ? desc.Height : desc.Width;
 	image.height = sideways ? desc.Width : desc.Height;
+	image.byte_sdr = desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM;
 	image.hdr = pq || desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
 	image.matrix_in_capture = true;
-	image.pixels.resize(static_cast<size_t>(image.width) * image.height);
+	image.AllocateCapture();
+	D3D11_MAPPED_SUBRESOURCE mapped {};
+	Check(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped), "Cannot read the copied image");
+	const MappedTexture mapping { context.Get(), staging.Get() };
+	if (duplicate_desc.Rotation == DXGI_MODE_ROTATION_UNSPECIFIED ||
+	     duplicate_desc.Rotation == DXGI_MODE_ROTATION_IDENTITY)
+	{
+		ConvertCaptureRows(image, mapped.pData, mapped.RowPitch);
+		return image;
+	}
 	const unsigned stride = desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 8 : 4;
 	for (UINT y = 0; y < desc.Height; ++y)
 		for (UINT x = 0; x < desc.Width; ++x)
@@ -240,24 +409,31 @@ static Image CaptureOnce(const std::wstring& display_name, bool expect_hdr, bool
 					break;
 			}
 			const auto pixel = static_cast<const std::uint8_t*>(mapped.pData) + y * mapped.RowPitch + x * stride;
-			image.pixels[static_cast<size_t>(target_y) * image.width + target_x] = ReadPixel(pixel, desc.Format, pq);
+			CopySample(image, static_cast<size_t>(target_y) * image.width + target_x, pixel);
 		}
 	return image;
 }
 
-Image Capture(const std::wstring& display_name, bool expect_hdr)
+Image Capture(const std::wstring& display_name, bool expect_hdr, DeviceCache* cache)
 {
-	// Drop the first capture and its GPU resources before opening a fresh session.
+	auto entry = cache ? cache->Take() : DeviceCache::Entry {};
+	// Drop the first frame and its session before opening a fresh session.
 	// Never retry a protected-content error or silently capture a different screen.
 	HMONITOR target = nullptr;
 	for (int attempt = 0; attempt < 2; ++attempt)
 	{
-		auto image = CaptureOnce(display_name, expect_hdr, attempt != 0, target);
+		auto image = CaptureOnce(display_name, expect_hdr, attempt != 0, target, entry);
 #ifdef MONITORMAGE_SIMULATE_EMPTY_FRAME
 		if (!attempt && GetEnvironmentVariableW(L"MONITORMAGE_TEST_EMPTY_FRAME", nullptr, 0))
 			image = {};
 #endif
-		if (HasPicture(image)) return image;
+		if (HasPicture(image))
+		{
+			if (cache)
+				cache->Return(std::move(entry));
+			return image;
+		}
+		entry.device.Reset();
 	}
 	throw std::runtime_error("Windows returned a black picture twice. Try again with the game in borderless mode");
 }

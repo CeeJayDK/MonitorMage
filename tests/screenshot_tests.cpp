@@ -1,7 +1,10 @@
 #include "screenshot.h"
+#include "capture_device.h"
+#include <chrono>
+#include <future>
 #include "tone_map.h"
 #include <fstream>
-#include "third_party/fpng/fpng.h"
+#include "pixel_codes.h"
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <iostream>
@@ -66,6 +69,18 @@ std::uint32_t Read32(const std::uint8_t* value)
 	       (static_cast<std::uint32_t>(value[2]) << 8) | value[3];
 }
 
+std::uint32_t Crc32(const std::uint8_t* data, size_t count)
+{
+	std::uint32_t crc = ~0u;
+	for (size_t i = 0; i < count; ++i)
+	{
+		crc ^= data[i];
+		for (int bit = 0; bit < 8; ++bit)
+			crc = crc >> 1 ^ (crc & 1 ? 0xEDB88320u : 0u);
+	}
+	return ~crc;
+}
+
 void CheckPngChunks(const std::vector<std::uint8_t>& png)
 {
 	bool cicp = false, iccp = false, end = false;
@@ -75,7 +90,7 @@ void CheckPngChunks(const std::vector<std::uint8_t>& png)
 		Check(count <= png.size() - offset - 12, "Truncated PNG chunk");
 		const auto type = png.data() + offset + 4;
 		const auto data = type + 4;
-		const auto crc = fpng::fpng_crc32(type, count + 4);
+		const auto crc = Crc32(type, count + 4);
 		Check(crc == Read32(data + count), "PNG CRC mismatch");
 		if (std::memcmp(type, "cICP", 4) == 0)
 			cicp = count == 4 && data[0] == 9 && data[1] == 16 && data[2] == 0 && data[3] == 1;
@@ -108,6 +123,161 @@ std::vector<std::uint16_t> Decode16(const std::vector<std::uint8_t>& png, UINT w
 	Check(SUCCEEDED(converted->CopyPixels(nullptr, width * 6, static_cast<UINT>(rgb.size() * 2), reinterpret_cast<BYTE*>(rgb.data()))), "PNG pixels missing");
 	return rgb;
 }
+
+// The tables may be one code away from the exact curves, never more.
+void CheckCurves()
+{
+	const pixel_codes::Table pq([](double x) { return color::NitsToPq(x * 10000.0); }, 65535.0);
+	const pixel_codes::Table srgb([](double x) { return color::SrgbEncode(x); }, 255.0);
+	for (int i = 0; i <= 300000; ++i)
+	{
+		const float x = std::exp2(i / -10000.0f);
+		Near(pq(x), std::lround(color::NitsToPq(x * 10000.0) * 65535.0), 1.0);
+		Near(srgb(x), std::lround(color::SrgbEncode(x) * 255.0), 1.0);
+	}
+	Check(pq(0) == 0 && pq(-1) == 0 && pq(NAN) == 0 && pq(1) == 65535 && pq(INFINITY) == 65535, "Curve limits");
+}
+
+// Both builds of the encoder, small pictures and ones large enough for threads.
+void CheckEncoders()
+{
+	for (const bool avx2 : { false, true })
+	{
+		if (avx2 && !screenshot::CanUseAvx2())
+			continue;
+		for (const auto& [width, height] : { std::pair { 5u, 3u }, std::pair { 513u, 47u }, std::pair { 1931u, 1087u } })
+		{
+			const screenshot::Image size { width, height, true };
+			std::vector<std::uint16_t> rgb(static_cast<size_t>(width) * height * 3);
+			std::uint32_t random = 1;
+			for (size_t i = 0; i < rgb.size(); ++i)
+			{
+				random = random * 1664525u + 1013904223u;
+				rgb[i] = static_cast<std::uint16_t>(i * 7 + (random >> 24));
+			}
+			const auto hdr = screenshot::EncodeLevel4(size, rgb.data(), true, avx2);
+			CheckPngChunks(hdr);
+			Check(Decode16(hdr, width, height) == rgb, "HDR encoder pixels");
+			std::vector<std::uint8_t> bytes(rgb.size());
+			std::transform(rgb.begin(), rgb.end(), bytes.begin(), [](auto v) { return static_cast<std::uint8_t>(v); });
+			const auto sdr = Decode16(screenshot::EncodeLevel4(size, bytes.data(), false, avx2), width, height);
+			for (size_t i = 0; i < bytes.size(); ++i)
+				Check(sdr[i] == bytes[i] * 257, "SDR encoder pixels");
+		}
+	}
+}
+}
+
+static void CheckCaptureConversion()
+{
+	for (unsigned bits = 0; bits < 65536; ++bits)
+	{
+		const int exponent = (bits >> 10) & 31;
+		const int fraction = bits & 1023;
+		const float magnitude = exponent == 31 ? (fraction ? 0.f : 125.f) :
+		                        exponent == 0 ? std::ldexp(float(fraction), -24) :
+		                        std::ldexp(1.f + fraction / 1024.f, exponent - 15);
+		const float expected = bits & 32768 ? -magnitude : magnitude;
+		const auto actual = screenshot::HalfToFloat(static_cast<std::uint16_t>(bits));
+		Check(std::memcmp(&actual, &expected, sizeof(float)) == 0, "Half-float conversion changed");
+	}
+	screenshot::Image image { 1, 2, false, {} };
+	const auto compare = [](const screenshot::Image& raw, screenshot::Image reference)
+	{
+		Check(raw.pixels.empty(), "Capture allocated a float frame");
+		Check(screenshot::EncodeSdr(raw, 200) == screenshot::EncodeSdr(reference, 200), "Packed original SDR");
+		if (raw.hdr)
+			Check(screenshot::EncodeHdr(raw) == screenshot::EncodeHdr(reference), "Packed original HDR");
+		screenshot::Request request;
+		request.settings.HdrFix = false;
+		request.output.white = 200;
+		for (double contrast : { 0.0, .2 })
+		{
+			request.settings.Contrast = contrast;
+			const auto actual = screenshot::Process(raw, request);
+			const auto expected = screenshot::Process(reference, request);
+			Check(screenshot::EncodeSdr(actual, 200) == screenshot::EncodeSdr(expected, 200), "Packed SDR mismatch");
+			if (raw.hdr)
+			{
+				Check(screenshot::EncodeHdr(actual) == screenshot::EncodeHdr(expected), "Packed HDR mismatch");
+				request.sdr_copy = false;
+				const auto single = screenshot::Process(raw, request);
+				Check(single.rgb8.empty() && screenshot::EncodeHdr(single) == screenshot::EncodeHdr(expected), "HDR only");
+				request.sdr_copy = true;
+			}
+		}
+	};
+	image.byte_sdr = true;
+	image.AllocateCapture();
+	const std::uint8_t bgra[] { 255, 0, 0, 255, 1, 2, 3, 4, 0, 127, 255, 0 };
+	screenshot::ConvertCaptureRows(image, bgra, 8);
+	compare(image, { 1, 2, false, { { 0, 0, 1 }, { 1, 127 / 255.f, 0 } } });
+	image = { 1, 2, false, {} };
+	image.AllocateCapture();
+	const std::uint32_t packed[] { 0xc0000000, 0, 1023 | (512 << 10) | (3 << 20) };
+	screenshot::ConvertCaptureRows(image, packed, 8);
+	Check(image.rgb10.front() == 0, "Alpha leaked into 10-bit capture");
+	compare(image, { 1, 2, false, { { 0, 0, 0 }, { 1, 512 / 1023.f, 3 / 1023.f } } });
+	image = { 1, 2, true, {} };
+	image.AllocateCapture();
+	const std::uint16_t rgba[] { 0x3c00, 0, 0xc000, 0, 0, 0, 0, 0, 0x7c00, 0x7e00, 0x4000, 0 };
+	screenshot::ConvertCaptureRows(image, rgba, 16);
+	compare(image, { 1, 2, true, { { 1, 0, -2 }, { 125, 0, 2 } } });
+	// Exercise every half bit pattern, including signed out-of-gamut colors.
+	image = { 256, 256, true, {} };
+	image.AllocateCapture();
+	screenshot::Image floats { 256, 256, true, {} };
+	for (size_t i = 0; i < image.half.size(); ++i)
+		image.half[i] = static_cast<std::uint16_t>(i * 19391);
+	for (size_t i = 0; i < image.Count(); ++i)
+		floats.pixels.push_back(image.Pixel(i));
+	compare(image, floats);
+}
+
+// Explicit hardware test. Keep frames in memory and leave display settings unchanged.
+static void CheckCaptureCache(const live::Output& output)
+{
+	using namespace std::chrono;
+	screenshot::DeviceCache cache;
+	const auto capture = [&]
+	{
+		const auto start = steady_clock::now();
+		// Each real screenshot uses a fresh worker thread.
+		const auto frame = std::async(std::launch::async, [&]
+		{
+			return screenshot::Capture(output.name, output.hdr, &cache);
+		}).get();
+		const auto elapsed = duration_cast<milliseconds>(steady_clock::now() - start);
+		Check(frame.hdr == output.hdr && cache.HasDevice(), "Missing capture device or wrong mode");
+		std::cout << frame.width << 'x' << frame.height << " HDR=" << frame.hdr << ' '
+		          << elapsed.count() << " ms" << std::endl;
+	};
+	capture();
+	auto first = cache.Take();
+	auto original = first.device;
+	cache.Return(std::move(first));
+	capture();
+	auto second = cache.Take();
+	Check(second.device.Get() == original.Get(), "Device was recreated");
+	original.Reset();
+	cache.Invalidate();
+	cache.Return(std::move(second));
+	Check(!cache.HasDevice(), "Old device returned after a display change");
+	capture();
+	cache.Invalidate();
+	Check(!cache.HasDevice(), "Idle device survived a display change");
+	capture();
+	Sleep(5000);
+	capture();
+	const auto last = steady_clock::now();
+	Sleep(26000);
+	Check(cache.HasDevice(), "Previous deadline discarded the reused device");
+	while (cache.HasDevice() && steady_clock::now() - last < seconds(33))
+		Sleep(50);
+	Check(!cache.HasDevice(), "Idle device was not released");
+	std::cout << "Released after " << duration_cast<milliseconds>(steady_clock::now() - last).count()
+	          << " ms" << std::endl;
+	capture();
 }
 
 int main(int argc, char** argv)
@@ -119,6 +289,13 @@ int main(int argc, char** argv)
 			// Explicit opt-in read-only hardware probe; not part of CTest.
 			const auto outputs = live::ActiveOutputs();
 			Check(!outputs.empty(), "No display for capture probe");
+			if (argc == 2 && std::string(argv[1]) == "--verify-device-cache")
+			{
+				Check(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)), "COM initialization failed");
+				CheckCaptureCache(outputs.front());
+				CoUninitialize();
+				return 0;
+			}
 			if (argc == 2 && std::string(argv[1]) == "--verify-capture")
 			{
 				Check(outputs.size() == 1, "Use a single screen for this check");
@@ -127,6 +304,7 @@ int main(int argc, char** argv)
 				auto image = screenshot::Capture(output.name, output.hdr);
 				screenshot::Request request;
 				request.output = output;
+				request.sdr_copy = false; // This probe only encodes the primary picture.
 				request.settings.HdrFix = false;
 				image = screenshot::Process(std::move(image), request);
 				const auto png = image.hdr ? screenshot::EncodeHdr(image) : screenshot::EncodeSdr(image, output.white);
@@ -134,7 +312,7 @@ int main(int argc, char** argv)
 				const auto range = std::minmax_element(pixels.begin(), pixels.end());
 				Check(*range.first < *range.second, "Uniform capture");
 				std::cout << image.width << 'x' << image.height << " depth=" << unsigned(png[24])
-				          << " fpnge=" << screenshot::CanUseFpnge() << " nonuniform capture verified in memory\n";
+				          << " avx2=" << screenshot::CanUseAvx2() << " nonuniform capture verified in memory\n";
 				CoUninitialize();
 				return 0;
 			}
@@ -196,6 +374,7 @@ int main(int argc, char** argv)
 			Check(gray_patch[0] >= previous && gray_patch[0] <= 1, "Gray ramp");
 			previous = gray_patch[0];
 		}
+		CheckCaptureConversion();
 		Near(screenshot::HalfToFloat(0x7c00), 125.0);
 		Near(screenshot::HalfToFloat(0xfc00), -125.0);
 		Near(screenshot::HalfToFloat(0x7e00), 0.0);
@@ -221,12 +400,50 @@ int main(int argc, char** argv)
 		const double gray = .2 * .2126 + .5 * .7152 + .9 * .0722;
 		for (float value : processed.pixels[0])
 			Near(value, color::ApplyContrast(gray, .2, .5));
+		// A failing worker must report its error to the caller after all workers finish.
+		bool caught = false;
+		try
+		{
+			pixel_codes::Parallel(17, [](size_t, size_t end)
+			{
+				if (end == 17)
+					throw std::invalid_argument("last partition");
+			});
+		}
+		catch (const std::invalid_argument&)
+		{
+			caught = true;
+		}
+		Check(caught, "Missing worker error");
+
+		// Uneven partitions must process every pixel exactly once, including the tail.
+		screenshot::Image tiled { 257, 259, false, {} };
+		for (size_t i = 0; i < tiled.width * tiled.height; ++i)
+			tiled.pixels.push_back(image.pixels[i % image.pixels.size()]);
+		const auto result = screenshot::Process(std::move(tiled), request);
+		for (size_t i = 0; i < result.pixels.size(); ++i)
+			Check(result.pixels[i] == processed.pixels[i % processed.pixels.size()], "Parallel pixel mismatch");
+		// All possible 8-bit values must agree with the general float path.
+		screenshot::Image ramp { 256, 1, false, {} };
+		for (int i = 0; i < 256; ++i)
+			ramp.pixels.push_back({ i / 255.f, (255 - i) / 255.f, ((3 * i) % 256) / 255.f });
+		for (bool captured : { true, false })
+		{
+			ramp.matrix_in_capture = captured;
+			ramp.byte_sdr = false;
+			const auto reference = screenshot::Process(ramp, request);
+			ramp.byte_sdr = true;
+			const auto fast = screenshot::Process(ramp, request);
+			Check(!fast.byte_sdr && fast.pixels == reference.pixels, "8-bit SDR path changed a sample");
+		}
 		CheckPair(image);
 		const auto sdr = screenshot::EncodeSdr(image, 200.0);
 		auto decoded = Decode16(sdr, 3, 1);
 		Check(sdr[24] == 8 && decoded[0] == 51 * 257 && decoded[1] == 128 * 257 && decoded[2] == 230 * 257, "SDR pixel mismatch");
 		Check(screenshot::HasPicture(image) && !screenshot::HasPicture({ 1, 1, false, { { 0, 0, 0 } } }), "Black frame detection");
-		std::cout << "Encoder: " << (screenshot::CanUseFpnge() ? "fpnge level 4" : "legacy") << '\n';
+		std::cout << "Encoder: " << (screenshot::CanUseAvx2() ? "AVX2" : "SSE2") << '\n';
+		CheckCurves();
+		CheckEncoders();
 		// Odd row widths exercise the vector tail and PNG row filtering.
 		screenshot::Image pattern { 513, 47, false };
 		for (unsigned i = 0; i < pattern.width * pattern.height; ++i)

@@ -11,6 +11,9 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+
+// Changed for MonitorMage, December 2026: SSE2 build, threads and faster loops.
+// See THIRD_PARTY_NOTICES.txt.
 #ifndef FPNGE_H
 #define FPNGE_H
 #include <stdlib.h>
@@ -55,6 +58,7 @@ struct FPNGEOptions {
   char channel_order;   // FPNGEColorChannelOrder
   char byte_order;      // FPNGEByteOrder (for 16-bit input)
   char full_huffman;    // 0 = fast SIMD Huffman, 1 = full-256 Huffman
+  char num_threads;     // 0 or 1 = no extra threads. Only used for images of 4 MB or more
   int num_additional_chunks;
   const struct FPNGEAdditionalChunk *additional_chunks;
 };
@@ -76,6 +80,7 @@ static inline void FPNGEFillOptions(struct FPNGEOptions *options, int level,
   options->channel_order = FPNGE_ORDER_RGB;
   options->byte_order = FPNGE_ENDIAN_BIG;
   options->full_huffman = 0;
+  options->num_threads = 0;
   switch (level) {
   case 0:
     options->predictor = FPNGE_PREDICTOR_STORED;

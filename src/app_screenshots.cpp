@@ -332,6 +332,10 @@ bool TakeScreenshot()
 
 bool HandleScreenshotMessage(UINT message, WPARAM w_param)
 {
+	if (message == WM_DISPLAYCHANGE || message == WM_DEVICECHANGE ||
+	    (message == WM_POWERBROADCAST && (w_param == PBT_APMSUSPEND ||
+	     w_param == PBT_APMRESUMEAUTOMATIC || w_param == PBT_APMRESUMESUSPEND)))
+		worker.DisplayChanged();
 	if (message == WM_HOTKEY && shortcut_bound && w_param == static_cast<WPARAM>(shortcut_id))
 	{
 		wchar_t cls[40] {};
@@ -351,12 +355,18 @@ bool HandleScreenshotMessage(UINT message, WPARAM w_param)
 	return true;
 }
 
+void InvalidateScreenshotDevice()
+{
+	worker.DisplayChanged();
+}
+
 void StopScreenshots()
 {
 	if (shortcut_bound)
 		UnregisterHotKey(main_window, shortcut_id);
 	shortcut_bound = false;
 	worker.Finish();
+	worker.DisplayChanged();
 }
 
 std::wstring ScreenshotShortcutName()

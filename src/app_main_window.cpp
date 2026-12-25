@@ -1396,6 +1396,14 @@ static void OnTimer(HWND hwnd, WPARAM timer)
 			RefreshPresetChoice();
 			RefreshInterface();
 			break;
+		case TIMER_STARTUP_CLEANUP:
+		{
+			KillTimer(hwnd, TIMER_STARTUP_CLEANUP);
+			// Return unused startup allocations without evicting live working-set pages.
+			HEAP_OPTIMIZE_RESOURCES_INFORMATION info { HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, 0 };
+			HeapSetInformation(nullptr, HeapOptimizeResources, &info, sizeof(info));
+			break;
+		}
 		case TIMER_IDLE:
 			OnIdleTimer(hwnd);
 			break;
@@ -1498,6 +1506,7 @@ static void OnDestroy(HWND hwnd)
 	adjustment_apply_pending = false;
 	KillTimer(hwnd, TIMER_DISPLAY);
 	KillTimer(hwnd, TIMER_IDLE);
+	KillTimer(hwnd, TIMER_STARTUP_CLEANUP);
 	KillTimer(hwnd, TIMER_PRESET);
 	control_ready = false;
 	CloseRemote();

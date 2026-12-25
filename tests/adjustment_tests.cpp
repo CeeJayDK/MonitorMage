@@ -148,6 +148,35 @@ int main()
 		Check(live::BuildGammaRamp(baseline, hdr, settings) == baseline,
 		      "Neutral HDR adjustments must preserve calibration exactly");
 		{
+			auto chain = settings;
+			chain.Order = { 2, 3, 4, 5, 0, 6, 8 };
+			chain.Contrast = .2;
+			auto& a = chain.Adjustments;
+			a.Balance = { 98, 88, 91, 5, 7 };
+			a.Midtone = 115;
+			a.Levels = { 1, 98, 1, 99 };
+			a.Shadows = 15;
+			a.Highlights = -12;
+			a.Curves[0] = { 0, .45, 1 };
+			a.SplitEnabled = true;
+			a.ShadowWarmth = 10;
+			const auto gains = color::BalanceGains(a);
+			for (int c = 0; c < 3; ++c)
+				for (int i = 0; i <= 1024; ++i)
+				{
+					const double x = i / 1024.0;
+					double expected = x;
+					for (int stage : chain.Order)
+					{
+						auto single = chain;
+						single.Order = { stage };
+						expected = live::EvaluateOutputCode(expected, c, hdr, single);
+					}
+					Check(std::abs(live::EvaluateOutputCode(x, c, hdr, chain, &gains) - expected) < 1e-9,
+					      "Grouping HDR adjustments changed the curve");
+				}
+		}
+		{
 			auto ordered = settings;
 			ordered.HdrFix = true;
 			ordered.Contrast = .2;

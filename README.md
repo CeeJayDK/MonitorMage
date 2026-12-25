@@ -174,7 +174,7 @@ Extend mode and pauses in HDR. Physical display comparisons are still needed.
 
 ## Development build
 
-The source here is **0.156.0**. The download above still gives you Beta 2.
+The source here is **0.162.0**. The download above still gives you Beta 2.
 Here are some of the changes I’m testing since that release.
 
 - Pin favorite looks in the tray menu and change looks without opening the editor.
@@ -183,6 +183,7 @@ Here are some of the changes I’m testing since that release.
 - Compare gradients in **MonitorMage Display Tests** and try dithering on supported NVIDIA displays.
 - Read the [Virtual HDR guide](VIRTUAL_HDR.txt) before changing display settings. It includes steps to undo the changes.
 - Save [screenshots](SCREENSHOTS.txt) in **Pictures > Monitor Mage** by default.
+  They save faster now, most of all in HDR.
 
 ## Build from source
 
@@ -201,10 +202,10 @@ and [novideo_srgb](https://github.com/ledoge/novideo_srgb) and
 [msovideo_srgb](https://github.com/guzenco/msovideo_srgb) as references for gamut clamping.
 
 MonitorMage saves SDR and HDR screenshots with [fpnge](https://github.com/veluca93/fpnge)
-at level 4 on supported CPUs. For compatibility it also includes [fpng](https://github.com/richgel999/fpng),
-[stb_image_write](https://github.com/nothings/stb), and the
-[HDR PNG writer from ReShade](https://github.com/crosire/reshade/blob/main/deps/stb_image/stb_image_write_hdr_png.h),
-including an HDR color profile contributed by ledoge. The source tree also
+at level 4. I changed it to run on any 64-bit PC and to use several CPU cores.
+HDR pictures include a color profile by ledoge, from
+[ReShade's HDR PNG writer](https://github.com/crosire/reshade/blob/main/deps/stb_image/stb_image_write_hdr_png.h).
+The source tree also
 includes [OpenColorIO](https://github.com/AcademySoftwareFoundation/OpenColorIO)
 LUT samples and test files. See [Third-party notices](THIRD_PARTY_NOTICES.txt)
 for component credit, licenses, and provenance.

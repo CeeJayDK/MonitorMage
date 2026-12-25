@@ -19,7 +19,10 @@ Line numbers are left out on purpose because they go out of date. Search for the
 - `screenshot_sound.cpp` plays the installed Windows shutter sound after capture.
   Its audio library is loaded only when the enabled sound is first needed.
 - `screenshot_png.cpp` writes 16-bit BT.2020/PQ HDR PNGs with color metadata.
-  SDR PNGs use fpng. See `THIRD_PARTY_NOTICES.txt` for the vendored writers.
+  SDR PNGs use the same encoder, fpnge. It is built twice, for AVX2 and for any
+  x64 CPU, and the program picks one when it saves a picture.
+- `pixel_codes.h` turns linear light into PQ and sRGB codes with a table instead
+  of `pow()`, and splits the work over up to four threads.
 - `tests/screenshot_tests.cpp` checks image transforms, PNG pixel round trips,
   HDR metadata and CRCs. Its opt-in capture probe reads the actual screen;
   ordinary CTest runs use synthetic pictures and never capture the desktop.

@@ -494,8 +494,33 @@ std::vector<Output> OutputsAfterLayoutChange(const std::wstring& session_identit
 	return sharing_a_monitor;
 }
 
-double EvaluateOutputCode(double code, int channel, const Output& output, const Settings& settings)
+double EvaluateOutputCode(double code, int channel, const Output& output, const Settings& settings,
+                          const std::array<double, 3>* balance_gains)
 {
+	// Adjacent adjustments share a signal space. Keep the per-stage clamp, but
+	// only return to PQ before contrast, gamma correction or final output.
+	bool in_signal = false;
+	const auto finish_signal = [&]
+	{
+		if (in_signal)
+		{
+			code = color::NitsToPq(std::clamp(output.white * color::ExtendedSrgbDecode(code), 0.0, 10000.0));
+			in_signal = false;
+		}
+	};
+	const auto adjust = [&](int stage)
+	{
+		if (color::IsNeutralStage(stage, channel, settings.Adjustments))
+			return;
+		if (output.hdr && !in_signal)
+		{
+			code = color::ExtendedSrgbEncode(color::PqToNits(code) / output.white);
+			in_signal = true;
+		}
+		const double limit = output.hdr ? color::ExtendedSrgbEncode(10000.0 / output.white) : 1.0;
+		code = std::clamp(color::ApplyStageToSignal(code, channel, stage, settings.Adjustments, balance_gains),
+		                  0.0, limit);
+	};
 	const auto warm = [&](double value)
 	{
 		if (settings.NightWarmth <= 0)
@@ -517,11 +542,14 @@ double EvaluateOutputCode(double code, int channel, const Output& output, const 
 			code = color::SrgbEncode(std::pow(code, settings.Gamma));
 		if (!settings.Bypass)
 			for (int stage = 2; stage <= 8; ++stage)
-				code = color::ApplyStageToCode(code, channel, stage, settings.Adjustments, output.hdr, output.white);
+				adjust(stage);
+		finish_signal();
 		return warm(code);
 	}
 	for (int stage : settings.Order)
 	{
+		if (stage == 0 || stage == 1)
+			finish_signal();
 		if (stage == 1 && settings.HdrFix)
 		{
 			if (output.hdr)
@@ -529,16 +557,17 @@ double EvaluateOutputCode(double code, int channel, const Output& output, const 
 			else if (settings.ApplyInSdr)
 				code = color::SrgbEncode(std::pow(code, settings.Gamma));
 		}
-		else if (!settings.Bypass)
+		else if (stage != 1 && !settings.Bypass)
 		{
 			if (stage == 0)
 				code = output.hdr ? color::ApplyHdrContrastAndGamma(code, output.white, settings.Gamma,
 				                                                    settings.Contrast, settings.Pivot, false)
 				                  : color::ApplyContrast(code, settings.Contrast, settings.Pivot);
 			else
-				code = color::ApplyStageToCode(code, channel, stage, settings.Adjustments, output.hdr, output.white);
+				adjust(stage);
 		}
 	}
+	finish_signal();
 	return warm(code);
 }
 

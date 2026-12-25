@@ -45,8 +45,8 @@ cmake --build build-clang
 ctest --test-dir build-clang --output-on-failure
 ```
 
-Keep the CPU-specific flags on the fpnge target. Enabling AVX2 for the
-whole program would prevent older PCs from using the fallback encoder.
+Keep the CPU-specific flags on the MonitorMageFpngeAvx2 target. Enabling AVX2
+for the whole program would stop it from working on older PCs.
 
 The main CMake target is internally named `LutWorkbench`; its output is
 `MonitorMage.exe`. Keep `MonitorMage Display Tests.exe` beside it for the optional
@@ -73,6 +73,12 @@ If the .NET Framework C# compiler is missing, CMake warns and skips Remote
 and its integration test. Check the latest CTest summary for this build.
 Hardware validation is still needed for actual color output,
 startup at sign-in, sleep/resume and display-mode changes. See BETA_CHECKLIST.txt.
+
+To check screenshot device reuse, leave a nonblack picture on the first
+display and run `build-clang\MonitorMageScreenshotTests.exe --verify-device-cache`.
+This optional test captures frames in memory on separate threads, simulates
+display invalidation, and checks that the 30-second timeout resets after
+another capture. It takes about 40 seconds. No display settings are changed.
 
 `MonitorMageDdcProbe` is a development-only hardware research tool. Its inspect
 mode only reads monitor information; its explicitly selected power-test modes

@@ -3,6 +3,7 @@
 #include "matrix_math.h"
 #include <atomic>
 #include <filesystem>
+#include <memory>
 #include <thread>
 
 namespace screenshot
@@ -27,6 +28,19 @@ struct Image
 	std::vector<std::array<float, 3>> pixels;
 	// Compositor color effects belong to the captured image, unlike output LUTs.
 	bool matrix_in_capture = false;
+	// Only true while the pixels are the original 8-bit SDR samples.
+	bool byte_sdr = false;
+
+	// Live frames use one compact source instead of the float reference above.
+	std::vector<std::uint8_t> rgb8;
+	std::vector<std::uint32_t> rgb10;
+	std::vector<std::uint16_t> half;
+	// After processing, the half buffer becomes PQ codes. A requested SDR
+	// companion is made from the same unquantized samples and stored in rgb8.
+	std::vector<std::uint16_t> pq16;
+	size_t Count() const { return static_cast<size_t>(width) * height; }
+	void AllocateCapture();
+	std::array<float, 3> Pixel(size_t i) const;
 };
 
 struct Result
@@ -35,10 +49,12 @@ struct Result
 	std::wstring error;
 };
 
+class DeviceCache;
 bool HasPicture(const Image& image);
-bool CanUseFpnge();
-std::vector<std::uint8_t> EncodeLevel4(const Image& image, const void* rgb, bool hdr);
-Image Capture(const std::wstring& display_name, bool expect_hdr = false);
+bool CanUseAvx2();
+std::vector<std::uint8_t> EncodeLevel4(const Image& image, const void* rgb, bool hdr, bool avx2);
+Image Capture(const std::wstring& display_name, bool expect_hdr = false, DeviceCache* cache = nullptr);
+void ConvertCaptureRows(Image& image, const void* pixels, size_t pitch);
 Image Process(Image image, const Request& request);
 Result ProcessAndSave(Image image, const Request& request);
 Result Save(const Image& image, const Request& request);
@@ -50,12 +66,15 @@ std::vector<std::uint8_t> EncodeHdr(const Image& image);
 
 class Worker
 {
+	std::unique_ptr<DeviceCache> _cache;
 	std::thread _thread;
 	std::atomic<bool> _busy { false };
 	Result _result;
 
 public:
+	Worker();
 	~Worker();
+	void DisplayChanged();
 	bool Start(Request request, HWND notification_window, UINT message);
 	Result Finish();
 	bool IsBusy() const noexcept { return _busy.load(); }

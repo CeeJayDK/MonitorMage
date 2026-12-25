@@ -155,6 +155,7 @@ void TogglePanel();
 void ChangePanelMode(int index);
 constexpr int ID_DITHER_MODE = 177, ID_DITHER_OTHER = 178, ID_DITHER_TEST = 179, ID_DITHER_BLIND = 180;
 constexpr UINT_PTR TIMER_DITHER = 914, TIMER_DITHER_STATUS = 915;
+constexpr UINT_PTR TIMER_STARTUP_CLEANUP = 916;
 void SampleDitherStatus();
 void RefreshGradientFrame();
 void ChooseOutputDepth();
@@ -378,6 +379,7 @@ HWND PreviewScreenshotSettings();
 bool TakeScreenshot();
 bool HandleScreenshotMessage(UINT message, WPARAM w_param);
 void StopScreenshots();
+void InvalidateScreenshotDevice();
 std::wstring ScreenshotShortcutName();
 
 // ---- app_corrections.cpp ----

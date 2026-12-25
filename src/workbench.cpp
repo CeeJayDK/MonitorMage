@@ -424,6 +424,11 @@ static int RunTrayStartupTest(const StartupOptions& options, std::chrono::steady
 		result = 9;
 	if (options.tray_exit_test)
 	{
+		if (!SetTimer(main_window, TIMER_STARTUP_CLEANUP, 1000, nullptr))
+			result = 12;
+		SendMessageW(main_window, WM_TIMER, TIMER_STARTUP_CLEANUP, 0);
+		if (KillTimer(main_window, TIMER_STARTUP_CLEANUP) || editor_ready)
+			result = 13;
 		DestroyWindow(main_window);
 		CleanPresetUiTest();
 		return result;
@@ -876,6 +881,9 @@ static int RunSelectedMode(const StartupOptions& options, std::chrono::steady_cl
 		ShowWindow(main_window, show);
 		UpdateWindow(main_window);
 	}
+	// WM_TIMER yields to startup painting and input. Cleanup is best effort.
+	if (!render_only)
+		SetTimer(main_window, TIMER_STARTUP_CLEANUP, 1000, nullptr);
 	return RunMessageLoop();
 }
 

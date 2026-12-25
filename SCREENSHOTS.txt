@@ -11,6 +11,11 @@ Save a picture with your look included
 5. The shutter sounds once the file is saved. Click Open folder in
    screenshot settings to find your pictures.
 
+The next screenshot can be faster if you take it within 30 seconds.
+MonitorMage closes the capture session after each shot. It keeps the
+graphics device ready until 30 seconds after the last shot or until
+your display setup changes. It does not record between shots.
+
 Compare the same moment before and after editing
 
 1. Open Settings, then Screenshots.
@@ -45,3 +50,5 @@ games may prevent capture. Try borderless or windowed mode if necessary.
 Screenshots are new in Beta 2. Please compare saved pictures with
 your game, especially when using Saturation, Channel mixer or Windows filters,
 and report any missing or doubled color changes.
+
+MonitorMage now uses less memory when taking screenshots.

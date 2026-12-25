@@ -106,7 +106,8 @@ public:
 // Empty when the same monitors are still together, or when the original ramp was not neutral.
 std::vector<Output> OutputsAfterLayoutChange(const std::wstring& session_identity, const Ramp& baseline,
                                              const std::vector<Output>& outputs);
-double EvaluateOutputCode(double code, int channel, const Output&, const Settings&);
+double EvaluateOutputCode(double code, int channel, const Output&, const Settings&,
+                          const std::array<double, 3>* balance_gains = nullptr);
 std::array<std::vector<double>, 3> BuildPanelCurves(const Output&, const Settings&);
 Ramp BuildGammaRamp(const Ramp& baseline, const Output& output, const Settings& settings);
 // Separate the calibration used for composition from the captured ramp that

@@ -98,6 +98,14 @@ Image CaptureMonitorFrame(HMONITOR monitor, bool hdr, ID3D11Device* device, ID3D
 		ComPtr<ID3D11Texture2D> staging;
 		winrt::check_hresult(device->CreateTexture2D(&desc, nullptr, &staging));
 		context->CopyResource(staging.Get(), texture.Get());
+		context->Flush(); // Start readback while allocating the CPU image.
+		Image image;
+		image.width = static_cast<unsigned>(size.Width);
+		image.height = static_cast<unsigned>(size.Height);
+		image.hdr = hdr;
+		image.matrix_in_capture = true;
+		image.byte_sdr = !hdr;
+		image.AllocateCapture();
 		D3D11_MAPPED_SUBRESOURCE mapped {};
 		winrt::check_hresult(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped));
 		struct Mapping
@@ -106,28 +114,7 @@ Image CaptureMonitorFrame(HMONITOR monitor, bool hdr, ID3D11Device* device, ID3D
 			ID3D11Texture2D* texture;
 			~Mapping() { context->Unmap(texture, 0); }
 		} mapping { context, staging.Get() };
-		Image image;
-		image.width = static_cast<unsigned>(size.Width);
-		image.height = static_cast<unsigned>(size.Height);
-		image.hdr = hdr;
-		image.matrix_in_capture = true;
-		image.pixels.resize(static_cast<size_t>(image.width) * image.height);
-		for (UINT y = 0; y < image.height; ++y)
-			for (UINT x = 0; x < image.width; ++x)
-			{
-				if (!hdr)
-				{
-					const auto p = static_cast<const std::uint8_t*>(mapped.pData) + y * mapped.RowPitch + x * 4;
-					image.pixels[static_cast<size_t>(y) * image.width + x] =
-						{ p[2] / 255.f, p[1] / 255.f, p[0] / 255.f };
-					continue;
-				}
-				std::array<std::uint16_t, 4> values;
-				const auto pixel = static_cast<const std::uint8_t*>(mapped.pData) + y * mapped.RowPitch + x * 8;
-				std::memcpy(values.data(), pixel, sizeof(values));
-				image.pixels[static_cast<size_t>(y) * image.width + x] =
-					{ HalfToFloat(values[0]), HalfToFloat(values[1]), HalfToFloat(values[2]) };
-			}
+		ConvertCaptureRows(image, mapped.pData, mapped.RowPitch);
 		return image;
 	}
 	catch (const winrt::hresult_error&)
